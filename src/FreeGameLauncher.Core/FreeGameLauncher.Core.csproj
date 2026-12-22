@@ -4,4 +4,8 @@
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
     <PackageReference Include="ValveKeyValue" Version="0.80.0.542" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The sale calendar at the repository root: the app downloads it from GitHub, and this copy is the fallback. -->
+    <EmbeddedResource Include="..\..\sales.json" LogicalName="sales.json" />
+  </ItemGroup>
 </Project>
