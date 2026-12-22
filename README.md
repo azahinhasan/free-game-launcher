@@ -2,6 +2,8 @@
 
 A Windows desktop app that shows every installed game (Steam, Epic, Ubisoft, GOG, Battle.net, EA app, Riot, Xbox app / PC Game Pass, your game folders and manually added) in one library and starts any of them with one click. Playtime and last played come from Steam, Epic and Battle.net where those launchers keep them, plus every session started from the app. If a Steam game belongs to an account that is not signed in, it switches Steam to the right account first.
 
+![Free Game Launcher: Home with recently played games, Steam accounts, weekly playtime, a Steam account switch in progress and the game details panel](docs/images/preview.png)
+
 Built with C# / .NET 10 and WPF. Windows only.
 
 ## Requirements
