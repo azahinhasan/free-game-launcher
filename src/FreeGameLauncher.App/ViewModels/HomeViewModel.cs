@@ -9,7 +9,7 @@ using FreeGameLauncher.Core.Steam;
 namespace FreeGameLauncher.App.ViewModels;
 
 /// <summary>A row of the Accounts card: a Steam account with Switch, or another launcher.</summary>
-public sealed record AccountRow(string Title, string Detail, bool IsActive, bool CanSwitch, IRelayCommand? Switch);
+public sealed record AccountRow(string Title, string Detail, bool IsActive, bool CanSwitch, IRelayCommand? Switch, string? SwitchName = null);
 
 /// <summary>One day of "Played this week".</summary>
 public sealed record DayBar(string Day, double Hours, double Fraction)
@@ -33,7 +33,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         if (oldValue is not null) oldValue.IsHero = false;
         if (newValue is not null) newValue.IsHero = true;
     }
-    /// <summary>10 places (8 in a narrow window). Empty places stay empty.</summary>
+    /// <summary>Three rows: 15 places (12 in a narrow window). Places stay empty only when the library has fewer games.</summary>
     public ObservableCollection<GameTileViewModel?> Covers { get; } = [];
     public ObservableCollection<AccountRow> Accounts { get; } = [];
     public ObservableCollection<DayBar> Week { get; } = [];
@@ -48,7 +48,8 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     public void OnShown()
     {
         var visible = Visible().ToList();
-        order = visible.OrderByDescending(t => t.Game.Favourite).ThenByDescending(t => t.Game.LastPlayed ?? DateTime.MinValue)
+        // Recently played first; games never played fill the rest by name.
+        order = visible.OrderByDescending(t => t.Game.LastPlayed ?? DateTime.MinValue)
             .ThenBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase).Select(t => t.Id).ToList();
         if (!heroChosen || heroId is null || shell.Tile(heroId.Value) is null) ChooseHero(visible);
         Fill();
@@ -90,7 +91,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     void Fill()
     {
         Columns = IsNarrow ? 4 : 5;
-        var count = Columns * 2;
+        var count = Columns * 3;
         Covers.Clear();
         foreach (var id in order.Take(count)) Covers.Add(shell.Tile(id));
         while (Covers.Count < count) Covers.Add(null);
@@ -106,8 +107,10 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         foreach (var a in shell.SteamAccounts)
         {
             var active = SteamInstall.ToAccountId(a.SourceAccountId) == shell.ActiveSteamAccount;
-            Accounts.Add(new AccountRow($"Steam \u00B7 {a.Name}", active ? "Signed in now" : "Saved login", active, !active && shell.SteamAccounts.Count > 1,
-                new AsyncRelayCommand(() => shell.SwitchSteamAccountAsync(a))));
+            // The account name only tells accounts apart, so it shows (on the second line) only when there are several.
+            var detail = shell.SteamAccounts.Count > 1 ? a.Name : active ? "Signed in now" : "Saved login";
+            Accounts.Add(new AccountRow("Steam", detail, active, !active && shell.SteamAccounts.Count > 1,
+                new AsyncRelayCommand(() => shell.SwitchSteamAccountAsync(a)), $"Switch Steam to {a.Name}"));
         }
         // Other launchers have one account each; we only know they are there and how many games they have.
         foreach (var source in SourceIds.All.Where(s => s is not (SourceIds.Steam or SourceIds.Manual)))

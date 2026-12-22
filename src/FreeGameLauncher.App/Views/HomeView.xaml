@@ -6,7 +6,7 @@
   <!-- Home: two columns 2:1, two rows 47:53 (01-home.png) -->
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition Height="47*" /><RowDefinition Height="16" /><RowDefinition Height="53*" /></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="33*" /><RowDefinition Height="16" /><RowDefinition Height="67*" /></Grid.RowDefinitions>
 
     <!-- The large game -->
     <Grid Grid.Row="0" Grid.Column="0" DataContext="{Binding Hero}">
@@ -53,11 +53,11 @@
       </Grid>
     </Grid>
 
-    <!-- Your games -->
+    <!-- Recently played: three rows -->
     <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource Card}">
       <DockPanel>
         <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
-          <TextBlock Text="Your games" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
+          <TextBlock Text="Recently played" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="Add a game" Style="{StaticResource RaisedButton}" Command="{Binding Shell.AddGameCommand}" Margin="0,0,12,0" />
             <Button Content="{Binding SeeAllLabel}" Style="{StaticResource RaisedButton}" Command="{Binding SeeAllCommand}" />
@@ -65,7 +65,7 @@
         </Grid>
         <ItemsControl ItemsSource="{Binding Covers}" Focusable="False" Margin="0,0,-12,-12" KeyboardNavigation.DirectionalNavigation="Contained">
           <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate><UniformGrid Rows="2" Columns="{Binding Columns}" /></ItemsPanelTemplate>
+            <ItemsPanelTemplate><UniformGrid Rows="3" Columns="{Binding Columns}" /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemContainerStyle>
             <Style TargetType="ContentPresenter"><Setter Property="Margin" Value="0,0,12,12" /></Style>
@@ -77,7 +77,7 @@
       </DockPanel>
     </Border>
 
-    <!-- Right column: its own split, so the weekly card stays short (40% under the left row) and Accounts gets the room. -->
+    <!-- Right column: its own split, so the weekly card stays short and Accounts gets the room. -->
     <Grid Grid.Column="2" Grid.RowSpan="3">
     <Grid.RowDefinitions><RowDefinition Height="68*" /><RowDefinition Height="16" /><RowDefinition Height="32*" /></Grid.RowDefinitions>
 
@@ -106,7 +106,7 @@
                   <TextBlock Text="Active" Style="{StaticResource StrongText}" FontSize="14" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"
                              Visibility="{Binding IsActive, Converter={x:Static vm:Converters.Vis}}" />
                   <Button Content="Switch" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding Switch}"
-                          AutomationProperties.Name="{Binding Title, StringFormat=Switch to {0}}"
+                          AutomationProperties.Name="{Binding SwitchName}"
                           Visibility="{Binding CanSwitch, Converter={x:Static vm:Converters.Vis}}" />
                 </Grid>
               </DataTemplate>
