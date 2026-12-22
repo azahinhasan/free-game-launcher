@@ -23,14 +23,48 @@ FreeGameLauncher.slnx
   docs/FINDINGS.md               what was confirmed on the real PC
 ```
 
-## Develop
+## Set up from scratch
+
+Step by step on a new Windows PC:
+
+1. Install [Git](https://git-scm.com/download/win).
+2. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (x64). Check it in a new terminal:
+
+   ```powershell
+   dotnet --version   # must match the version in global.json, or be a newer 10.0 patch
+   ```
+
+3. Get the code and go into it:
+
+   ```powershell
+   git clone <repo-url> free-game-launcher
+   cd free-game-launcher
+   ```
+
+4. Restore packages, build, and run the tests (all must pass):
+
+   ```powershell
+   dotnet restore
+   dotnet build
+   dotnet test
+   ```
+
+5. Start the app (see [Run for development](#run-for-development)). On the first start it finds your launchers and games by itself; its data goes to `%LocalAppData%\FreeGameLauncher`.
+
+To start over with an empty app, close it and delete `%LocalAppData%\FreeGameLauncher`.
+
+## Run for development
 
 ```powershell
-dotnet build                                          # build everything
-dotnet test                                           # run tests
-dotnet run --project src/FreeGameLauncher.App         # run the app
+dotnet run --project src/FreeGameLauncher.App         # build and start the app
+dotnet watch --project src/FreeGameLauncher.App       # same, with hot reload (see below)
+dotnet test                                           # run the tests
 dotnet run --project src/FreeGameLauncher.Cli -- doctor   # run a CLI command
 ```
+
+In Visual Studio: open `FreeGameLauncher.slnx`, set **FreeGameLauncher.App** as the startup project and press F5.
+
+Only one copy of the app runs at a time, so close the installed app before starting a development build.
 
 ### CLI commands
 
@@ -65,25 +99,28 @@ dotnet watch --project src/FreeGameLauncher.Cli -- doctor
 dotnet watch test
 ```
 
-## Build a release exe
+## Build the installable exe
+
+One command builds a single self-contained exe (users need nothing else installed):
 
 ```powershell
-dotnet publish src/FreeGameLauncher.App -c Release -r win-x64 --self-contained
+.\publish.ps1
 ```
 
-Output: `src/FreeGameLauncher.App/bin/Release/net10.0-windows/win-x64/publish/FreeGameLauncher.exe`. Copy the whole `publish` folder; the exe needs the files next to it.
+If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .\publish.ps1` instead.
 
-For one single exe file instead of a folder:
+Output, in the `installable` folder at the root of the repo (not committed to git):
 
-```powershell
-dotnet publish src/FreeGameLauncher.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+```text
+installable\FreeGameLauncher-0.1.0.exe   the app; copy it anywhere and double-click it
+installable\OFL.txt                      licence of the Space Grotesk font, keep it next to the exe
 ```
 
-Do not turn on trimming (`PublishTrimmed`); WPF does not support it.
+The number in the file name is the app version. To make a new version, change `<Version>` in [Directory.Build.props](Directory.Build.props) and run the script again.
 
-## Build an installer
+The exe is about 75 MB because it carries .NET with it. Do not turn on trimming (`PublishTrimmed`); WPF does not support it.
 
-No installer is set up yet. The plan is to wrap the `publish` folder above with an installer tool such as [Inno Setup](https://jrsoftware.org/isinfo.php): publish first, then point the Inno Setup script at the `publish` folder to produce `FreeGameLauncher-Setup.exe`.
+No setup wizard is made yet. To add one later, point an installer tool such as [Inno Setup](https://jrsoftware.org/isinfo.php) at the exe above.
 
 ## Data
 
