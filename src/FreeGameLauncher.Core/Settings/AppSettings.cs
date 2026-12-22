@@ -47,6 +47,8 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; }
     public bool StartMinimised { get; set; }
     public CloseButtonAction CloseButton { get; set; } = CloseButtonAction.Exit;
+    /// <summary>The minimise button hides the window in the tray instead of the taskbar.</summary>
+    public bool MinimiseToTray { get; set; } = true;
     public GameStartAction OnGameStart { get; set; } = GameStartAction.Minimise;
     public bool RestoreAfterGame { get; set; } = true;
     /// <summary>E.g. "Ctrl+Alt+G". Null is off.</summary>

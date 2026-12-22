@@ -34,6 +34,7 @@ public partial class App : Application
     bool exiting;
     /// <summary>The app minimised or hid itself for this game, so it may show itself again when the game ends.</summary>
     long? hiddenForGame;
+    WindowState restoreTo = WindowState.Normal; // maximised or normal, for coming back from the tray
     string? registeredShortcut;
 
     SettingsService Settings => Services.GetRequiredService<SettingsService>();
@@ -84,6 +85,7 @@ public partial class App : Application
         window = new MainWindow(Vm);
         MainWindow = window;
         window.Closing += Window_Closing;
+        window.StateChanged += Window_StateChanged;
         window.SourceInitialized += (_, _) =>
         {
             hotkey = new HotkeyService(ShowWindow);
@@ -213,7 +215,7 @@ public partial class App : Application
             {
                 switch (Settings.Current.OnGameStart)
                 {
-                    case GameStartAction.Minimise: window.WindowState = WindowState.Minimized; hiddenForGame = s.Game.Id; break;
+                    case GameStartAction.Minimise: hiddenForGame = s.Game.Id; window.WindowState = WindowState.Minimized; break;
                     case GameStartAction.Tray: window.Hide(); hiddenForGame = s.Game.Id; break;
                 }
             }
@@ -243,8 +245,27 @@ public partial class App : Application
     {
         if (window is null) return;
         window.Show();
-        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        if (window.WindowState == WindowState.Minimized) window.WindowState = restoreTo;
         window.Activate();
+    }
+
+    void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (window!.WindowState != WindowState.Minimized) { restoreTo = window.WindowState; return; }
+        // A game minimising the window on purpose keeps it on the taskbar.
+        if (Settings.Current.MinimiseToTray && hiddenForGame is null) HideToTray();
+    }
+
+    void HideToTray()
+    {
+        window!.Hide();
+        // The first time the window goes to the tray, explain it once.
+        if (!Settings.Current.TrayNoticeShown)
+        {
+            tray?.Notify("Free Game Launcher is still running here. Right-click the icon to exit.");
+            Settings.Current.TrayNoticeShown = true;
+            Settings.SaveQuietly();
+        }
     }
 
     void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -253,14 +274,7 @@ public partial class App : Application
         if (Settings.Current.CloseButton == CloseButtonAction.Tray)
         {
             e.Cancel = true;
-            window!.Hide();
-            // The first time the window goes to the tray, explain it once.
-            if (!Settings.Current.TrayNoticeShown)
-            {
-                tray?.Notify("Free Game Launcher is still running here. Right-click the icon to exit.");
-                Settings.Current.TrayNoticeShown = true;
-                Settings.SaveQuietly();
-            }
+            HideToTray();
             return;
         }
         // The window is already closing; Close() here would throw, so let it close and shut down after.

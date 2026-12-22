@@ -73,6 +73,8 @@ public sealed partial class SettingsViewModel : ObservableObject
                 "Only used when the app starts with Windows", () => S.StartWithWindows),
             Pick("closeButton", "Close button", C((CloseButtonAction.Exit, "Exit the app"), (CloseButtonAction.Tray, "Minimise to the tray")),
                 s => s.CloseButton, (s, v) => s.CloseButton = (CloseButtonAction)v!),
+        Toggle("minimiseToTray", "Minimise to the tray", s => s.MinimiseToTray, (s, v) => s.MinimiseToTray = v,
+            "The minimise button hides the app next to the clock instead of the taskbar. Open it again from the tray icon"),
             Pick("onGameStart", "When a game starts", C((GameStartAction.StayOpen, "Stay open"), (GameStartAction.Minimise, "Minimise"), (GameStartAction.Tray, "Hide in the tray")),
                 s => s.OnGameStart, (s, v) => s.OnGameStart = (GameStartAction)v!),
             Toggle("restoreAfterGame", "Show the app again when the game ends", s => s.RestoreAfterGame, (s, v) => s.RestoreAfterGame = v),
