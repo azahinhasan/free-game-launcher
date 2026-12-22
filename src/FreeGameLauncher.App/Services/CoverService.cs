@@ -22,6 +22,8 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
     readonly ConcurrentDictionary<string, bool> failed = new();
     readonly ConcurrentDictionary<string, string?> appIds = new();
     readonly SemaphoreSlim downloads = new(4);
+    // Steam answers a missing picture on the old path with a ~1.6 KB blank image instead of 404.
+    const int MinPictureBytes = 4096;
 
     public Task<ImageSource?> LoadAsync(Game g, int decodeWidth) => LoadAsync(g, Kind.Cover, decodeWidth);
 
@@ -49,7 +51,7 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         var gameKey = isSteam ? $"steam_{g.SourceId}" : $"{g.Source}_{Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(g.SourceId)))[..16]}";
         var key = kind == Kind.Cover ? gameKey : gameKey + "_hero";
         var file = Path.Combine(AppPaths.Covers, key + ".jpg");
-        if (File.Exists(file)) return file;
+        if (File.Exists(file) && new FileInfo(file).Length >= MinPictureBytes) return file;
         if (!downloadAllowed() || failed.ContainsKey(key)) return null;
 
         await downloads.WaitAsync();
@@ -77,13 +79,18 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
     async Task<string?> MatchAsync(string gameKey, string title)
     {
         if (appIds.TryGetValue(gameKey, out var known)) return known;
-        return appIds[gameKey] = CoverSearch.PickMatch(title, await Http.GetStringAsync(CoverSearch.SearchUrl(title)));
+        var id = CoverSearch.PickMatch(title, await Http.GetStringAsync(CoverSearch.SearchUrl(title)));
+        if (id is null && CoverSearch.WithoutEdition(title) is { } plain)
+            id = CoverSearch.PickMatch(plain, await Http.GetStringAsync(CoverSearch.SearchUrl(plain)));
+        return appIds[gameKey] = id;
     }
 
     static async Task<byte[]?> TryGetBytesAsync(string url)
     {
         using var resp = await Http.GetAsync(url);
-        return resp.IsSuccessStatusCode ? await resp.Content.ReadAsByteArrayAsync() : null;
+        if (!resp.IsSuccessStatusCode) return null;
+        var bytes = await resp.Content.ReadAsByteArrayAsync();
+        return bytes.Length >= MinPictureBytes ? bytes : null;
     }
 
     public static BitmapImage Decode(string path, int width)

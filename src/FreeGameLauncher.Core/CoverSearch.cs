@@ -42,6 +42,16 @@ public static partial class CoverSearch
         return null;
     }
 
+    [GeneratedRegex(@"\b(goty|game of the year|deluxe|complete|definitive|ultimate|premium|remastered|repack|edition)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex EditionWords();
+
+    /// <summary>The title without edition words, for a second search when the store finds nothing ("The Witcher 3 Wild Hunt GOTY"); null if none.</summary>
+    public static string? WithoutEdition(string title)
+    {
+        var t = Regex.Replace(EditionWords().Replace(CleanTitle(title), ""), @"\s+", " ").Trim(' ', '-', ':');
+        return t.Length > 0 && t != CleanTitle(title) ? t : null;
+    }
+
     /// <summary>Picks the matching app id from a store search response, or null.</summary>
     public static string? PickMatch(string title, string searchJson)
     {
@@ -56,7 +66,13 @@ public static partial class CoverSearch
                     items.Add((id.GetRawText(), Norm(name.GetString() ?? "")));
         }
         static bool HasWords(string hay, string needle) => $" {hay} ".Contains($" {needle} ");
+        // Folder names drop apostrophes and plural s: "Assassin Creed" for "Assassin's Creed".
+        static string Loose(string s) => string.Join(' ', s.Split(' ').Select(w => w.Length > 3 ? w.TrimEnd('s') : w));
+        static string Squash(string s) => s.Replace(" ", "");
         return items.FirstOrDefault(i => i.Name == q).Id
+            ?? items.FirstOrDefault(i => Loose(i.Name) == Loose(q)).Id
+            // "SpiderMan" for "Spider-Man"
+            ?? items.FirstOrDefault(i => Squash(i.Name) == Squash(q)).Id
             // "Ghost Recon Breakpoint" in "Tom Clancy's Ghost Recon Breakpoint"
             ?? items.FirstOrDefault(i => HasWords(i.Name, q) && q.Split(' ').Length >= 2).Id
             // "Cyberpunk 2077 GOTY Edition" contains "Cyberpunk 2077"

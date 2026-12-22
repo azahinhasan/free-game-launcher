@@ -18,6 +18,9 @@ public class CoverSearchTests
     [Fact] public void QueryHasSuffix() => Assert.Equal("5", CoverSearch.PickMatch("Cyberpunk 2077 GOTY", Json((5, "Cyberpunk 2077"))));
     [Fact] public void CamelCaseFolderName() => Assert.Equal("2290180", CoverSearch.PickMatch("RidersRepublic", Json((2290180, "Riders Republic"))));
     [Fact] public void NoLooseMatch() => Assert.Null(CoverSearch.PickMatch("Anno 1800", Json((7, "Anno"), (8, "Anno 2205"))));
+    [Fact] public void MissingApostropheS() => Assert.Equal("3751950", CoverSearch.PickMatch("Assassin Creed Black Flag Resynced", Json((4496580, "Assassin's Creed Black Flag Resynced - Sea Serpent Pack"), (3751950, "Assassin's Creed Black Flag Resynced"))));
+    [Fact] public void HyphenatedName() => Assert.Equal("2651280", CoverSearch.PickMatch("Marvels SpiderMan 2", Json((2651280, "Marvel's Spider-Man 2"))));
+    [Fact] public void EditionWordsDropped() => Assert.Equal(("The Witcher 3 Wild Hunt", (string?)null), (CoverSearch.WithoutEdition("The Witcher 3 Wild Hunt GOTY"), CoverSearch.WithoutEdition("Gold Rush")));
     [Fact] public void Empty() => Assert.Null(CoverSearch.PickMatch("Fortnite", "{\"total\":0,\"items\":[]}"));
 }
 
