@@ -11,13 +11,30 @@ public static class DealsHttp
     // CheapShark asks for a User-Agent naming the app and a contact; the repository is the contact.
     public static readonly string UserAgent = $"FreeGameLauncher/{typeof(DealsHttp).Assembly.GetName().Version?.ToString(3)} (+https://github.com/{Updates.Repo})";
 
-    public static readonly HttpClient Client = CreateClient();
+    public static readonly HttpClient Client = CreateClient(follow: true);
+    /// <summary>Does not follow redirects: <see cref="RedirectTargetAsync"/> reads where one points.</summary>
+    public static readonly HttpClient NoRedirectClient = CreateClient(follow: false);
 
-    static HttpClient CreateClient()
+    static HttpClient CreateClient(bool follow)
     {
-        var http = new HttpClient(new SocketsHttpHandler { ConnectCallback = ConnectAnyAddressAsync }) { Timeout = TimeSpan.FromSeconds(15) };
+        var http = new HttpClient(new SocketsHttpHandler { ConnectCallback = ConnectAnyAddressAsync, AllowAutoRedirect = follow }) { Timeout = TimeSpan.FromSeconds(15) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         return http;
+    }
+
+    /// <summary>
+    /// Where a GamerPower giveaway link leads (it answers with a plain redirect to the store page), so the page can open in its launcher.
+    /// Null when it does not redirect to a known store, or on any network problem.
+    /// </summary>
+    public static async Task<Uri?> RedirectTargetAsync(HttpClient http, Uri link, CancellationToken ct)
+    {
+        try
+        {
+            using var reply = await http.GetAsync(link, HttpCompletionOption.ResponseHeadersRead, ct);
+            var to = (int)reply.StatusCode is >= 300 and < 400 ? reply.Headers.Location : null;
+            return to is null ? null : DealLinks.Safe(new Uri(link, to).AbsoluteUri);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or UriFormatException) { return null; }
     }
 
     /// <summary>

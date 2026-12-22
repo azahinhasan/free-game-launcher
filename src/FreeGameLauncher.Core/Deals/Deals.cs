@@ -46,6 +46,20 @@ public static class DealLinks
     public static Uri? Safe(string? text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps
         && Hosts.Any(h => u.Host == h || u.Host.EndsWith("." + h, StringComparison.Ordinal)) ? u : null;
+
+    /// <summary>
+    /// The same store page inside its launcher, with the link type the launcher registers in Windows, or null to stay in the browser.
+    /// Only Steam and Epic: GOG Galaxy, Ubisoft Connect, Battle.net and the EA app have no known link to a store page.
+    /// </summary>
+    public static (string Scheme, string Link)? InLauncher(Uri page)
+    {
+        if (page.Scheme != Uri.UriSchemeHttps) return null;
+        if (page.Host == "store.steampowered.com") return ("steam", $"steam://openurl/{page.AbsoluteUri}");
+        if (page.Host != "store.epicgames.com") return null;
+        // store.epicgames.com/p/slug or /en-US/p/slug: the product page; anything else: the store's front page.
+        var m = System.Text.RegularExpressions.Regex.Match(page.AbsolutePath, @"^/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?p/([A-Za-z0-9-]+)");
+        return ("com.epicgames.launcher", m.Success ? $"com.epicgames.launcher://store/p/{m.Groups[1].Value}" : "com.epicgames.launcher://store");
+    }
 }
 
 /// <summary>Reads untrusted JSON without throwing on a missing or wrongly typed field.</summary>

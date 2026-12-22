@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FreeGameLauncher.Core;
 using FreeGameLauncher.Core.Deals;
+using FreeGameLauncher.Core.Platform;
 using FreeGameLauncher.Core.Settings;
 
 namespace FreeGameLauncher.App.ViewModels;
@@ -149,6 +150,8 @@ public sealed partial class DealsViewModel : ObservableObject
     public string DotStatus => HasNewFree ? "New free game" : "";
 
     public bool ShowNoFree => FreeGames.Count == 0 && !IsFirstLoad;
+    /// <summary>Home, "Free to keep": every free game now in the chosen stores, whatever store chip is on here. Ends soonest first.</summary>
+    [ObservableProperty] public partial IReadOnlyList<FreeRow> FreeNowAll { get; private set; } = [];
 
     /// <summary>Mouse over the banner or keyboard focus in it: the carousel waits (set by the view).</summary>
     public bool CarouselPaused { get; set; }
@@ -188,10 +191,28 @@ public sealed partial class DealsViewModel : ObservableObject
     [RelayCommand]
     public Task Refresh() => RefreshAsync(force: true, withDiscounts: true);
 
+    /// <summary>
+    /// Opens a deal: in Steam or the Epic launcher when it is installed, else in the browser.
+    /// GamerPower links are followed first to find the store page. CheapShark links always stay in the browser, through its own redirect.
+    /// </summary>
     [RelayCommand]
-    void OpenLink(string? url)
+    async Task OpenLink(string? url)
     {
-        if (DealLinks.Safe(url) is { } u) shell.OpenUrl(u.ToString());
+        if (DealLinks.Safe(url) is not { } page) return;
+        if (page.Host == "www.gamerpower.com" && page.AbsolutePath.StartsWith("/open/", StringComparison.Ordinal))
+        {
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            page = await DealsHttp.RedirectTargetAsync(DealsHttp.NoRedirectClient, page, wait.Token) ?? page;
+        }
+        shell.OpenUrl(DealLinks.InLauncher(page) is { } inApp && IsRegistered(inApp.Scheme) ? inApp.Link : page.ToString());
+    }
+
+    /// <summary>A launcher is installed when Windows knows its link type (steam://, com.epicgames.launcher://).</summary>
+    static bool IsRegistered(string scheme)
+    {
+        var registry = new WindowsRegistry();
+        return registry.GetValue(Hive.CurrentUser, $@"Software\Classes\{scheme}", "URL Protocol") is not null
+            || registry.GetValueAnyView(Hive.LocalMachine, $@"Software\Classes\{scheme}", "URL Protocol") is not null;
     }
 
     void Tick()
@@ -276,6 +297,7 @@ public sealed partial class DealsViewModel : ObservableObject
         var freeNow = allFree.Where(o => o.IsNow(now)).ToList();
         if (IsShown && freeNow.Any(o => !seen.Contains(o.Id))) { seen = [.. freeNow.Select(o => o.Id)]; Save(() => deals.SaveIds(DealsService.SeenList, seen)); }
         HasNewFree = Enabled && freeNow.Any(o => allowed.Contains(o.Store) && !seen.Contains(o.Id));
+        FreeNowAll = Enabled ? freeNow.Where(o => allowed.Contains(o.Store)).OrderBy(o => o.EndsAt ?? DateTimeOffset.MaxValue).Select(Row).ToList() : [];
 
         FreeRow Row(GameOffer o)
         {
@@ -284,7 +306,7 @@ public sealed partial class DealsViewModel : ObservableObject
             return new FreeRow(o.Title, StoreName(o.Store), o.OldPrice is { } p ? DealTexts.Price(p, o.Currency) : null,
                 ends, o.EndsAt is { } e ? DealTexts.Left(e, now) : null, $"{StoreName(o.Store)} · {ends}",
                 o.StartsAt is { } s ? KeepTime(DealTexts.Starts(s, now, zone, culture)) : "", o.ImageUrl, mystery,
-                o.StoreGameId is { } id && owned.Contains((o.Store, id)), new RelayCommand(() => OpenLink(o.OpenUrl.ToString())));
+                o.StoreGameId is { } id && owned.Contains((o.Store, id)), new RelayCommand(() => _ = OpenLink(o.OpenUrl.ToString())));
         }
         // "10:00 PM" stays whole when the Free soon time breaks onto two lines.
         string KeepTime(string t) => new[] { culture.DateTimeFormat.AMDesignator, culture.DateTimeFormat.PMDesignator }
@@ -307,12 +329,12 @@ public sealed partial class DealsViewModel : ObservableObject
             .OrderBy(s => DealTexts.SaleEnd(s, zone) ?? DateOnly.MaxValue)
             .Select(s => new SaleRow(s.Name, StoreName(s.Store), DealTexts.SaleLeft(s, now, zone),
                 (DealTexts.SaleEnd(s, zone) is { } end ? $"Ends {DealTexts.Date(end, culture)}" : "End date not given") + (s.Status == "reported" ? " · reported" : ""),
-                s.Image, new RelayCommand(() => OpenLink(s.Url.ToString()))))
+                s.Image, new RelayCommand(() => _ = OpenLink(s.Url.ToString()))))
             .ToList();
         ShowSale();
         var coming = sales.Where(s => !s.HasStarted(now, zone)).OrderBy(s => DealTexts.SaleStart(s, zone) ?? DateOnly.MaxValue).ToList();
         ComingUp = coming.Select(s => DealTexts.SaleStart(s, zone) is { } start
-                ? new ComingRow(start.ToString("MMM", culture), start.Day.ToString(culture), s.Name, Range(s, start, zone, culture), new RelayCommand(() => OpenLink(s.Url.ToString())))
+                ? new ComingRow(start.ToString("MMM", culture), start.Day.ToString(culture), s.Name, Range(s, start, zone, culture), new RelayCommand(() => _ = OpenLink(s.Url.ToString())))
                 : null)
             .OfType<ComingRow>().ToList();
         NoComingText = storeName is null ? "No sales announced yet." : $"{storeName} has not announced its next sale.";
@@ -324,7 +346,7 @@ public sealed partial class DealsViewModel : ObservableObject
         var discounts = store is SourceIds.BattleNet or SourceIds.Ea ? [] : DealsService.Discounts(saved, now, MinPercent).Where(o => Match(o.Store)).Take(9).ToList();
         Discounts = discounts.Select(o => new DiscountRow(o.Title, StoreName(o.Store), DealTexts.Price(o.OldPrice ?? 0, o.Currency), DealTexts.Price(o.NewPrice ?? 0, o.Currency),
                 $"-{o.PercentOff}%", o.ImageUrl, $"{o.Title}, {o.PercentOff} percent off, {DealTexts.Price(o.NewPrice ?? 0, o.Currency)}, {StoreName(o.Store)}",
-                new RelayCommand(() => OpenLink(o.OpenUrl.ToString()))))
+                new RelayCommand(() => _ = OpenLink(o.OpenUrl.ToString()))))
             .ToList();
         DiscountsMessage = store is SourceIds.BattleNet or SourceIds.Ea ? $"Discount prices are not available for {storeName}. Open its shop to see them."
             : Discounts.Count > 0 ? null

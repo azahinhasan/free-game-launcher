@@ -139,6 +139,31 @@ public class DealsTests
     [InlineData("", false)]
     public void OnlySafeLinks(string link, bool ok) => Assert.Equal(ok, DealLinks.Safe(link) is not null);
 
+    [Theory]
+    [InlineData("https://store.steampowered.com/app/1174180/", "steam://openurl/https://store.steampowered.com/app/1174180/")]
+    [InlineData("https://store.steampowered.com/", "steam://openurl/https://store.steampowered.com/")]
+    [InlineData("https://store.epicgames.com/p/dungeon-clawler-e9f16f", "com.epicgames.launcher://store/p/dungeon-clawler-e9f16f")]
+    [InlineData("https://store.epicgames.com/en-US/p/glass-harvest?x=1", "com.epicgames.launcher://store/p/glass-harvest")]
+    [InlineData("https://store.epicgames.com/free-games", "com.epicgames.launcher://store")]
+    [InlineData("https://www.cheapshark.com/redirect?dealID=abc", null)] // CheapShark stays in the browser, through its redirect
+    [InlineData("https://www.gog.com/en/game/x", null)]
+    [InlineData("https://shop.battle.net/", null)]
+    public void StorePagesOpenInTheirLauncher(string page, string? link) => Assert.Equal(link, DealLinks.InLauncher(new Uri(page))?.Link);
+
+    [Fact]
+    public async Task GiveawayLinkLeadsToTheStorePage()
+    {
+        var moved = new HttpResponseMessage(HttpStatusCode.MovedPermanently);
+        moved.Headers.Location = new Uri("https://store.epicgames.com/p/dungeon-clawler-e9f16f");
+        var to = await DealsHttp.RedirectTargetAsync(new HttpClient(new FakeHttp(_ => moved)), new Uri("https://www.gamerpower.com/open/x"), default);
+        Assert.Equal("https://store.epicgames.com/p/dungeon-clawler-e9f16f", to?.ToString());
+
+        var phish = new HttpResponseMessage(HttpStatusCode.Found);
+        phish.Headers.Location = new Uri("https://evil.example/");
+        Assert.Null(await DealsHttp.RedirectTargetAsync(new HttpClient(new FakeHttp(_ => phish)), new Uri("https://www.gamerpower.com/open/x"), default));
+        Assert.Null(await DealsHttp.RedirectTargetAsync(new HttpClient(new FakeHttp(_ => Ok("page"))), new Uri("https://www.gamerpower.com/open/x"), default));
+    }
+
     // ---- service: saving, failures, no requests left over ----
 
     sealed class FakeHttp(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
