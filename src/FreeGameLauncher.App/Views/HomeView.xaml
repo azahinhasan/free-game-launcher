@@ -95,7 +95,8 @@
           <Button Content="Manage" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Command="{Binding ManageCommand}" />
         </Grid>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-          <ItemsControl ItemsSource="{Binding Accounts}" Focusable="False">
+          <!-- Right margin keeps the scroll bar in its own lane, clear of the Switch buttons -->
+          <ItemsControl ItemsSource="{Binding Accounts}" Focusable="False" Margin="0,0,18,0">
             <ItemsControl.ItemTemplate>
               <DataTemplate DataType="{x:Type vm:AccountRow}">
                 <Grid MinHeight="64">
