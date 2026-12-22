@@ -12,6 +12,7 @@ public static class LauncherLinks
         SourceIds.Epic => "com.epicgames.launcher://store/library",
         SourceIds.Ubisoft => "uplay://",
         SourceIds.Gog => $"goggalaxy://openGameView/{g.SourceId}",
+        SourceIds.BattleNet => "battlenet://",
         _ => null,
     };
 

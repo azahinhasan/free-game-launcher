@@ -5,7 +5,7 @@ using FreeGameLauncher.Core.Steam;
 
 namespace FreeGameLauncher.App.Services;
 
-/// <summary>Watches Steam and Epic manifest files and the game folders, and asks for a sync 5 seconds after the last change.</summary>
+/// <summary>Watches Steam and Epic install lists and the game folders, and asks for a sync 5 seconds after the last change.</summary>
 public sealed class InstallWatcher(Action<string> syncSource) : IDisposable
 {
     readonly List<FileSystemWatcher> watchers = [];
@@ -21,6 +21,7 @@ public sealed class InstallWatcher(Action<string> syncSource) : IDisposable
             foreach (var lib in libs) Watch(Path.Combine(lib, "steamapps"), "*.acf", SourceIds.Steam);
         }
         Watch(epicManifestDir ?? EpicSource.DefaultManifestDir, "*.item", SourceIds.Epic);
+        Watch(Path.GetDirectoryName(EpicSource.DefaultJournal)!, "installations.jsonl", SourceIds.Epic); // the new launcher
         foreach (var folder in gameFolders)
         {
             // A new game folder appearing, or any .exe below it changing.

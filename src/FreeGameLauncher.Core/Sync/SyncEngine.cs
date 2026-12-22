@@ -18,9 +18,12 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
     public IReadOnlyList<IGameSource> AllSources() =>
     [
         new SteamSource(Steam),
-        new EpicSource(settings().SourcePath(SourceIds.Epic)),
+        new EpicSource(registry, settings().SourcePath(SourceIds.Epic)),
         new UbisoftSource(registry),
         new GogSource(registry),
+        new BattleNetSource(registry),
+        new EaSource(registry),
+        new RiotSource(registry),
         new FolderSource(settings().ScanFolders, manualExes),
     ];
 
@@ -31,7 +34,8 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         try
         {
             var s = settings();
-            manualExes = (await db.GetGamesAsync(ct)).Where(g => g.IsManual && g.ExePath is not null)
+            var known = await db.GetGamesAsync(ct);
+            manualExes = known.Where(g => g.IsManual && g.ExePath is not null)
                 .Select(g => g.ExePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var scans = new List<(string, ScanResult)>();
             var tasks = new List<Task<(string, ScanResult)?>>();
@@ -43,6 +47,7 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
                 tasks.Add(ScanOne(source, cfg, ct));
             }
             foreach (var r in await Task.WhenAll(tasks)) if (r is { } x) scans.Add(x);
+            WithoutLauncherGames(scans, known.Where(g => g.Installed && g.Source is not (SourceIds.Folder or SourceIds.Manual)).Select(g => g.InstallPath));
 
             await SyncSteamAccountsAsync();
             var summary = await db.ApplyScansAsync(scans, DateTime.UtcNow);
@@ -50,6 +55,16 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
             return summary;
         }
         finally { gate.Release(); }
+    }
+
+    /// <summary>A game folder can hold launcher games too (e.g. an Epic library folder): those stay with their launcher only.</summary>
+    public static void WithoutLauncherGames(List<(string Source, ScanResult Result)> scans, IEnumerable<string?> libraryPaths)
+    {
+        var owned = scans.Where(s => s.Source != SourceIds.Folder).SelectMany(s => s.Result.Games)
+            .Select(g => g.InstallPath).Concat(libraryPaths).OfType<string>().Select(p => p.TrimEnd('\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < scans.Count; i++)
+            if (scans[i] is { Source: SourceIds.Folder, Result: var r })
+                scans[i] = (SourceIds.Folder, r with { Games = r.Games.Where(g => g.InstallPath is null || !owned.Contains(g.InstallPath.TrimEnd('\\'))).ToList() });
     }
 
     static async Task<(string, ScanResult)?> ScanOne(IGameSource source, SourceSettings cfg, CancellationToken ct)

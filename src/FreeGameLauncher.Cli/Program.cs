@@ -19,6 +19,7 @@ try
     {
         ["doctor"] => Doctor(),
         ["scan", "steam"] => await ScanSteam(),
+        ["scan", var source] => await Scan(source),
         ["accounts"] => Accounts(),
         ["switch", var account] => await Switch(account),
         ["play", var appId] => await Play(appId, null),
@@ -51,6 +52,8 @@ int Usage(bool ok)
         Usage: fgl <command>
           doctor                     check Steam and the registry
           scan steam                 list installed Steam games
+          scan <launcher>            list what one launcher finds, without changing the library
+                                     (epic, ubisoft, gog, battlenet, ea, riot, folder)
           accounts                   list saved Steam accounts
           switch <account>           switch Steam to an account (login name, display name or SteamID64)
           play <appid> [account]     start a Steam game, switching account first if needed
@@ -88,6 +91,20 @@ async Task<int> ScanSteam()
     var names = SteamAccounts.Read(steam.LoginUsersFile).ToDictionary(a => a.SteamId64, a => a.AccountName);
     foreach (var g in r.Games.OrderBy(g => g.Title))
         Console.WriteLine($"{g.SourceId,-9} {g.Title,-45} {g.SizeBytes / 1_073_741_824.0,7:0.0} GB  {(g.DetectedAccount is { } id ? names.GetValueOrDefault(id, id) : "account unknown")}");
+    foreach (var w in r.Warnings) Console.WriteLine($"warning: {w}");
+    Console.WriteLine($"{r.Games.Count} games, completed={r.Completed}");
+    return r.Completed ? 0 : 2;
+}
+
+async Task<int> Scan(string id)
+{
+    var source = new SyncEngine(LibraryDb.Open(AppPaths.Database), registry, () => settings).AllSources().FirstOrDefault(s => s.Id == id)
+        ?? throw new ArgumentException($"Unknown launcher \"{id}\".");
+    var status = await source.DetectAsync(cts.Token);
+    Console.WriteLine($"{SourceIds.DisplayName(id)}: {(status.Installed ? "found" : "not found")} {status.InstallPath}");
+    var r = await source.ScanAsync(cts.Token);
+    foreach (var g in r.Games.OrderBy(g => g.Title))
+        Console.WriteLine($"{g.Title,-40} {g.LaunchTarget}");
     foreach (var w in r.Warnings) Console.WriteLine($"warning: {w}");
     Console.WriteLine($"{r.Games.Count} games, completed={r.Completed}");
     return r.Completed ? 0 : 2;

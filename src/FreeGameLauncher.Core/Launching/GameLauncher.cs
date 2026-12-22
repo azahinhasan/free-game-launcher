@@ -170,6 +170,8 @@ public sealed class GameLauncher(
             SourceIds.Steam => steamFactory().IsInstalled,
             SourceIds.Epic => ProtocolRegistered("com.epicgames.launcher"),
             SourceIds.Ubisoft => ProtocolRegistered("uplay"),
+            SourceIds.BattleNet => ProtocolRegistered("battlenet"),
+            SourceIds.Riot => File.Exists(game.LaunchTarget),
             _ => true,
         };
         return launcherOk ? null : new(game, LaunchState.Failed, $"{SourceIds.DisplayName(game.Source)} is not installed.", $"Install {SourceIds.DisplayName(game.Source)}, or check its folder in Settings.");
@@ -225,7 +227,12 @@ public sealed class GameLauncher(
             processes.Start(steamExe, $"-applaunch {game.SourceId} {game.Arguments}");
             return;
         }
-        var isExe = game.LaunchTarget.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || game.LaunchTarget.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+        if (game.Source == SourceIds.Riot)
+        {
+            processes.Start(game.LaunchTarget, $"{RiotSource.LaunchArgs(game.SourceId)} {game.Arguments}".Trim());
+            return;
+        }
+        var isExe = Path.GetExtension(game.LaunchTarget).ToLowerInvariant() is ".exe" or ".lnk" or ".bat" or ".cmd";
         if (isExe)
             processes.Start(game.LaunchTarget, game.Arguments, game.WorkingDir ?? Path.GetDirectoryName(game.LaunchTarget), game.RunAsAdmin);
         else

@@ -19,7 +19,7 @@ public class FolderSourceTests
         Assert.Equal(["alpha.exe", "beta.exe"], r.Games.Select(g => Path.GetFileName(g.ExePath)).Order());
         var b = r.Games.Single(g => g.ExePath == beta);
         Assert.Equal(d.Combine("Games", "Beta"), b.InstallPath);
-        Assert.Equal(beta.ToLowerInvariant(), b.SourceId);
+        Assert.Equal((d.Combine("Games", "Beta").ToLowerInvariant(), "Beta"), (b.SourceId, b.Title)); // the folder, not the exe
         Assert.False(r.Completed); // "Gone" is missing, so nothing gets marked not installed
     }
 }

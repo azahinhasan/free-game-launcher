@@ -29,10 +29,11 @@ public sealed class FolderSource(IReadOnlyList<string> folders, IReadOnlySet<str
             {
                 foreach (var exe in ManualGames.ScanFolder(folder, ct))
                 {
-                    if (manualExes.Contains(exe)) continue; // already added by hand
-                    var top = Path.Combine(folder, Path.GetRelativePath(folder, exe).Split('\\')[0]);
-                    var dir = Directory.Exists(top) ? top : Path.GetDirectoryName(exe)!;
-                    games.Add(new ScannedGame(Id, exe.ToLowerInvariant(), ManualGames.SuggestTitle(exe), dir, exe, exe, null));
+                    var game = ManualGames.GameFolder(folder, exe);
+                    // Already added by hand, from any file in this game's folder.
+                    if (manualExes.Contains(exe) || (game is not null && manualExes.Any(m => m.StartsWith(game + '\\', StringComparison.OrdinalIgnoreCase)))) continue;
+                    // Identified by its folder, so a better start file found later updates the game instead of adding another.
+                    games.Add(new ScannedGame(Id, (game ?? exe).ToLowerInvariant(), ManualGames.TitleFor(folder, exe), game ?? Path.GetDirectoryName(exe)!, exe, exe, null));
                 }
             }
             catch (Exception e) when (e is not OperationCanceledException)

@@ -1,0 +1,85 @@
+using FreeGameLauncher.Core.Platform;
+
+namespace FreeGameLauncher.Core.Sources;
+
+/// <summary>
+/// Launchers whose game lists are private or encrypted (Battle.net protobuf, EA app encrypted files, Riot) but which
+/// register every installed game in Windows' Uninstall keys. Each one reads its own entries from there.
+/// </summary>
+public abstract class UninstallKeySource(IRegistry registry) : IGameSource
+{
+    public abstract string Id { get; }
+    protected abstract bool IsLauncher(UninstallEntry e);
+    /// <summary>The game for an entry, or null when the entry is not a game of this launcher.</summary>
+    protected abstract ScannedGame? ToGame(UninstallEntry e);
+
+    public Task<SourceStatus> DetectAsync(CancellationToken ct)
+    {
+        var launcher = UninstallEntries.Read(registry).FirstOrDefault(IsLauncher);
+        return Task.FromResult(new SourceStatus(launcher is not null, launcher?.Dir));
+    }
+
+    public Task<ScanResult> ScanAsync(CancellationToken ct) => Task.Run(() =>
+    {
+        var games = new List<ScannedGame>();
+        var warnings = new List<string>();
+        var completed = true;
+        foreach (var e in UninstallEntries.Read(registry))
+            if (!IsLauncher(e) && ToGame(e) is { } g)
+                UninstallEntries.AddIfPresent(games, warnings, ref completed, g.InstallPath, g.Title, () => g);
+        return new ScanResult(games, warnings, completed);
+    }, ct);
+}
+
+/// <summary>Battle.net: each game's uninstall command names it with --uid=; games start through battlenet://code.</summary>
+public sealed class BattleNetSource(IRegistry registry) : UninstallKeySource(registry)
+{
+    // Older games launch by a code that differs from their uid; newer ones (e.g. Call of Duty "pinta") use the uid itself.
+    static readonly Dictionary<string, string> LaunchCodes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["prometheus"] = "Pro", ["wow"] = "WoW", ["wow_classic"] = "WoWC", ["hs_beta"] = "WTCG", ["heroes"] = "Hero",
+        ["s1"] = "S1", ["s2"] = "S2", ["diablo3"] = "D3", ["fenris"] = "Fen", ["osi"] = "OSI", ["w3"] = "W3",
+    };
+
+    public override string Id => SourceIds.BattleNet;
+    protected override bool IsLauncher(UninstallEntry e) => IsBlizzard(e) && e.Arg("uid") is "battle.net";
+    static bool IsBlizzard(UninstallEntry e) => e.Uninstall.Contains("Blizzard Uninstaller", StringComparison.OrdinalIgnoreCase);
+
+    public static string LaunchCode(string uid) => LaunchCodes.GetValueOrDefault(uid, uid);
+
+    protected override ScannedGame? ToGame(UninstallEntry e) =>
+        IsBlizzard(e) && e.Arg("uid") is { } uid
+            ? new ScannedGame(Id, uid, e.Name, e.Dir, e.IconExe, $"battlenet://{LaunchCode(uid)}", null)
+            : null;
+}
+
+/// <summary>EA app: games installed by EA's installer register a Cleanup.exe uninstaller; they start from their own exe.</summary>
+public sealed class EaSource(IRegistry registry) : UninstallKeySource(registry)
+{
+    public override string Id => SourceIds.Ea;
+    protected override bool IsLauncher(UninstallEntry e) => e.Name.Equals("EA app", StringComparison.OrdinalIgnoreCase);
+
+    protected override ScannedGame? ToGame(UninstallEntry e) =>
+        e.Uninstall.Contains(@"\EAInstaller\", StringComparison.OrdinalIgnoreCase) && e.IconExe is { } exe
+            ? new ScannedGame(Id, e.Key, e.Name, e.Dir, exe, exe, null)
+            : null;
+}
+
+/// <summary>Riot Client: games start with RiotClientServices.exe --launch-product=x --launch-patchline=y.</summary>
+public sealed class RiotSource(IRegistry registry) : UninstallKeySource(registry)
+{
+    public override string Id => SourceIds.Riot;
+    protected override bool IsLauncher(UninstallEntry e) => IsRiot(e) && e.Arg("uninstall-product") is "Riot_Client";
+    static bool IsRiot(UninstallEntry e) => e.Uninstall.Contains("RiotClientServices.exe", StringComparison.OrdinalIgnoreCase);
+
+    protected override ScannedGame? ToGame(UninstallEntry e)
+    {
+        if (!IsRiot(e) || e.Arg("uninstall-product") is not { } product) return null;
+        var client = e.Uninstall.StartsWith('"') ? e.Uninstall[1..e.Uninstall.IndexOf('"', 1)] : e.Uninstall.Split(' ')[0];
+        // SourceId "product.patchline" carries both launch arguments.
+        return new ScannedGame(Id, $"{product}.{e.Arg("uninstall-patchline") ?? "live"}", e.Name, e.Dir, null, client, null);
+    }
+
+    public static string LaunchArgs(string sourceId) =>
+        sourceId.Split('.', 2) is [var product, var line] ? $"--launch-product={product} --launch-patchline={line}" : $"--launch-product={sourceId}";
+}
