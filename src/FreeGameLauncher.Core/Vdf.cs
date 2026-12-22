@@ -6,23 +6,25 @@ namespace FreeGameLauncher.Core;
 public static class Vdf
 {
     static readonly KVSerializer Text = KVSerializer.Create(KVSerializationFormat.KeyValues1Text);
+    // Steam writes \" and \\ in its files (e.g. localconfig.vdf, library paths); without this the parse fails or paths double up.
+    static readonly KVSerializerOptions Escaped = new() { HasEscapeSequences = true };
 
     public static KVDocument Load(string path)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        return Text.Deserialize(fs);
+        return Text.Deserialize(fs, Escaped);
     }
 
     public static KVDocument Parse(string text)
     {
         using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
-        return Text.Deserialize(ms);
+        return Text.Deserialize(ms, Escaped);
     }
 
     public static string Serialize(KVDocument doc)
     {
         using var ms = new MemoryStream();
-        Text.Serialize(ms, doc);
+        Text.Serialize(ms, doc, Escaped);
         return System.Text.Encoding.UTF8.GetString(ms.ToArray());
     }
 
