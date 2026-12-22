@@ -1,12 +1,62 @@
+<div align="center">
+
 # Free Game Launcher
 
-A Windows desktop app that shows every installed game (Steam, Epic, Ubisoft, GOG, Battle.net, EA app, Riot, Xbox app / PC Game Pass, your game folders and manually added) in one library and starts any of them with one click. Playtime and last played come from Steam, Epic and Battle.net where those launchers keep them, plus every session started from the app. If a Steam game belongs to an account that is not signed in, it switches Steam to the right account first.
+**All your PC games in one place. It switches to the right Steam account for you.**
+
+[![Latest version](https://img.shields.io/github/v/release/azahinhasan/free-game-launcher?label=version&color=4ade80)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/azahinhasan/free-game-launcher)](LICENSE)
+
+[![Download for Windows](https://img.shields.io/badge/Download-for%20Windows-4ade80?style=for-the-badge)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
+
+</div>
 
 ![Free Game Launcher: Home with recently played games, Steam accounts, weekly playtime, a Steam account switch in progress and the game details panel](docs/images/preview.png)
 
-Built with C# / .NET 10 and WPF. Windows only.
+## What it does
 
-## Requirements
+- **One library for every launcher.** Finds your games from Steam, Epic Games, Ubisoft Connect, GOG, Battle.net, EA app, Riot Client and the Xbox app (PC Game Pass) by itself, plus any folders of games without a launcher and any .exe you add.
+- **Steam account switching.** Click Play on a game owned by another Steam account and the app switches Steam to that account, then starts the game.
+- **Playtime.** Imports your history from Steam, Epic and Battle.net, tracks every game you start from the app, and shows what you played this week.
+- **Stays up to date.** Notices installs and uninstalls, finds the same game listed twice, and fetches missing covers.
+- **Yours, on your PC.** The library stays in `%LocalAppData%\FreeGameLauncher`. The app never stores passwords, and only a game's name is sent to the Steam store to find a cover (you can turn that off).
+
+## Install
+
+1. Open the [latest release](https://github.com/azahinhasan/free-game-launcher/releases/latest) and download **FreeGameLauncher-Setup-&lt;version&gt;.exe**.
+2. Run it. It installs for your Windows user without admin rights and adds a Start menu entry.
+3. Start Free Game Launcher. It finds your launchers and games on the first start.
+
+There is also a portable **FreeGameLauncher-&lt;version&gt;.exe** that runs without installing. Neither needs .NET or anything else installed.
+
+> **Windows protected your PC?** The app is not code signed yet, so Windows SmartScreen may warn the first time. Choose **More info**, then **Run anyway**. On PCs with Smart App Control turned on, Windows blocks unsigned apps completely until the app is signed.
+
+To update, install the newer setup over the old one; your library and settings are kept. To uninstall, use Windows Settings, Apps.
+
+## Supported launchers
+
+| Launcher | Finds games | Playtime from the launcher | Last played from the launcher |
+|---|---|---|---|
+| Steam | Yes, every library folder | Yes, all saved accounts | Yes |
+| Epic Games | Yes, old and new launcher | Yes | Yes |
+| Battle.net | Yes | No | Yes |
+| Ubisoft Connect | Yes | No | No |
+| EA app | Yes | No | No |
+| GOG | Yes | No | No |
+| Riot Client | Yes | No | No |
+| Xbox app / PC Game Pass | Yes | No | No |
+| Game folders and added .exe files | Yes | No | No |
+
+Every game started from the app has its playtime tracked, whatever launcher it comes from.
+
+---
+
+## For developers
+
+Built with C# / .NET 10 and WPF. Windows only. Release notes are in [RELEASE_NOTES.md](RELEASE_NOTES.md), and what was checked on a real PC is in [docs/FINDINGS.md](docs/FINDINGS.md).
+
+### Requirements
 
 - Windows 10 or 11 (x64)
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (version pinned in [global.json](global.json))
@@ -14,7 +64,7 @@ Built with C# / .NET 10 and WPF. Windows only.
 
 Users of the published app do **not** need .NET installed; the build is self-contained.
 
-## Project layout
+### Project layout
 
 ```text
 FreeGameLauncher.slnx
@@ -25,7 +75,7 @@ FreeGameLauncher.slnx
   docs/FINDINGS.md               what was confirmed on the real PC
 ```
 
-## Set up from scratch
+### Set up from scratch
 
 Step by step on a new Windows PC:
 
@@ -39,7 +89,7 @@ Step by step on a new Windows PC:
 3. Get the code and go into it:
 
    ```powershell
-   git clone <repo-url> free-game-launcher
+   git clone https://github.com/azahinhasan/free-game-launcher.git
    cd free-game-launcher
    ```
 
@@ -55,7 +105,7 @@ Step by step on a new Windows PC:
 
 To start over with an empty app, close it and delete `%LocalAppData%\FreeGameLauncher`.
 
-## Run for development
+### Run for development
 
 ```powershell
 dotnet run --project src/FreeGameLauncher.App         # build and start the app
@@ -68,7 +118,7 @@ In Visual Studio: open `FreeGameLauncher.slnx`, set **FreeGameLauncher.App** as 
 
 Only one copy of the app runs at a time, so close the installed app before starting a development build.
 
-### CLI commands
+#### CLI commands
 
 The CLI (`fgl`) proves each feature without the UI. It uses the same data folder as the app.
 
@@ -84,7 +134,7 @@ The CLI (`fgl`) proves each feature without the UI. It uses the same data folder
 
 Example: `dotnet run --project src/FreeGameLauncher.Cli -- scan steam`
 
-### Hot reload
+#### Hot reload
 
 ```powershell
 dotnet watch --project src/FreeGameLauncher.App
@@ -101,7 +151,7 @@ dotnet watch --project src/FreeGameLauncher.Cli -- doctor
 dotnet watch test
 ```
 
-## Build the installable exe and the installer
+### Build the installable exe and the installer
 
 One command builds both (users need nothing else installed):
 
@@ -125,7 +175,7 @@ The installer needs [Inno Setup 6](https://jrsoftware.org/isdl.php) on the build
 
 The exe is about 75 MB because it carries .NET with it. Do not turn on trimming (`PublishTrimmed`); WPF does not support it.
 
-### Code signing
+#### Code signing
 
 Without a signature, Windows SmartScreen warns "Windows protected your PC" (users can still run the app), and on PCs with **Smart App Control** on, Windows blocks the app with no way around it. Only a code signing certificate from a certificate authority in Microsoft's Trusted Root Program fixes that; a self-made certificate does not, and even a real one builds SmartScreen reputation over a few weeks of downloads. Options: an OV certificate from a certificate authority, or Microsoft's Azure Artifact Signing (open to individual developers in the USA and Canada only). Then:
 
@@ -136,6 +186,17 @@ $env:FGL_CERT_PASSWORD = '...'; .\publish.ps1 -CertFile C:\keys\code.pfx   # .pf
 
 The script signs, with SHA-256 and a timestamp, every file of ours that is not already signed (the app, its libraries such as SQLite and Serilog, the portable exe), and Inno Setup signs the installer and the uninstaller, using `signtool.exe` from the Windows SDK. Smart App Control checks every file that runs, so all of them must be signed. The installer installs the normal folder build rather than the single exe, because the single exe unpacks its SQLite library into a temp folder at every start, which Smart App Control blocks and antivirus scanners distrust. Never commit the certificate; `*.pfx` and `*.p12` are in `.gitignore`.
 
-## Data
+### Publish a release
+
+1. Change `<Version>` in [Directory.Build.props](Directory.Build.props) and add the changes to [RELEASE_NOTES.md](RELEASE_NOTES.md).
+2. Run `.\publish.ps1` (with a certificate, if you have one).
+3. On GitHub, draft a new release with the tag `v<version>` (for example `v1.0.0`), paste the release notes, and attach `installable\FreeGameLauncher-Setup-<version>.exe` and `installable\FreeGameLauncher-<version>.exe`.
+4. Publish it. The version badge and the Download button at the top of this page point to the newest release by themselves.
+
+### Data
 
 The app stores its data in `%LocalAppData%\FreeGameLauncher` (library database, settings, covers, backups, logs).
+
+## License
+
+[MIT](LICENSE). The Space Grotesk font is under the SIL Open Font License ([OFL.txt](src/FreeGameLauncher.App/Fonts/OFL.txt)).
