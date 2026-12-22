@@ -6,6 +6,9 @@ using FreeGameLauncher.Core.Steam;
 
 namespace FreeGameLauncher.App.ViewModels;
 
+/// <summary>A Steam account found during first run, with Rename.</summary>
+public sealed record AccountRow(string Title, string Detail, bool IsActive, bool CanSwitch, IRelayCommand? Switch, string? SwitchName = null);
+
 /// <summary>A launcher on step 1 of the first run.</summary>
 public sealed partial class SetupLauncher(string id, string name, bool found, string status) : ObservableObject
 {

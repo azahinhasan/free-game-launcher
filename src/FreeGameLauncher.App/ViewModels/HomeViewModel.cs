@@ -8,16 +8,13 @@ using FreeGameLauncher.Core.Steam;
 
 namespace FreeGameLauncher.App.ViewModels;
 
-/// <summary>A row of the Accounts card: a Steam account with Switch, or another launcher.</summary>
-public sealed record AccountRow(string Title, string Detail, bool IsActive, bool CanSwitch, IRelayCommand? Switch, string? SwitchName = null);
-
 /// <summary>One day of "Played this week".</summary>
 public sealed record DayBar(string Day, double Hours, double Fraction)
 {
     public string Value => Hours <= 0 ? "" : Hours < 10 ? $"{Hours:0.#}" : $"{Hours:0}";
 }
 
-/// <summary>Home: one large game, the accounts, a short list of games and weekly playtime.</summary>
+/// <summary>Home: one large game, free games to keep (or recently added), a short list of games and weekly playtime.</summary>
 public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObject
 {
     List<long> order = [];
@@ -35,7 +32,10 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     }
     /// <summary>Three rows: 15 places (12 in a narrow window). Places stay empty only when the library has fewer games.</summary>
     public ObservableCollection<GameTileViewModel?> Covers { get; } = [];
-    public ObservableCollection<AccountRow> Accounts { get; } = [];
+    public ObservableCollection<GameTileViewModel> RecentlyAdded { get; } = [];
+    /// <summary>The Deals page is on: the right column shows the games free to keep now.</summary>
+    public bool ShowFree => shell.ShowDeals;
+    public DealsViewModel Deals => shell.Deals;
     public ObservableCollection<DayBar> Week { get; } = [];
     [ObservableProperty] public partial string WeekTotal { get; set; } = "0 h";
     [ObservableProperty] public partial int Columns { get; set; } = 5;
@@ -96,40 +96,18 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         foreach (var id in order.Take(count)) Covers.Add(shell.Tile(id));
         while (Covers.Count < count) Covers.Add(null);
         Hero = heroId is { } h ? shell.Tile(h) : null;
-        FillAccounts();
+        FillRecent();
+        OnPropertyChanged(nameof(ShowFree));
         OnPropertyChanged(nameof(ShowWeek));
         OnPropertyChanged(nameof(SeeAllLabel));
     }
 
-    void FillAccounts()
+    /// <summary>"Recently added", shown in place of "Free to keep" when the Deals page is off: the newest games found.</summary>
+    void FillRecent()
     {
-        Accounts.Clear();
-        foreach (var a in shell.SteamAccounts)
-        {
-            var active = SteamInstall.ToAccountId(a.SourceAccountId) == shell.ActiveSteamAccount;
-            // The account name only tells accounts apart, so it shows (on the second line) only when there are several.
-            var detail = shell.SteamAccounts.Count > 1 ? shell.NameOf(a) : active ? "Signed in now" : "Saved login";
-            Accounts.Add(new AccountRow("Steam", detail, active, !active && shell.SteamAccounts.Count > 1,
-                new AsyncRelayCommand(() => shell.SwitchSteamAccountAsync(a)), $"Switch Steam to {shell.NameOf(a)}"));
-        }
-        foreach (var source in SourceIds.All.Where(s => s is not (SourceIds.Steam or SourceIds.Manual)))
-        {
-            // Epic and Battle.net: every saved account, with Switch, once there are two.
-            var accounts = shell.AccountsOf(source);
-            if (accounts.Count > 1)
-            {
-                foreach (var a in accounts)
-                {
-                    var active = shell.IsSignedIn(a);
-                    Accounts.Add(new AccountRow(SourceIds.DisplayName(source), shell.NameOf(a), active, !active,
-                        new AsyncRelayCommand(() => shell.SwitchAccountAsync(a)), $"Switch {SourceIds.DisplayName(source)} to {shell.NameOf(a)}"));
-                }
-                continue;
-            }
-            // Other launchers: we only know they are there and how many games they have.
-            var n = shell.Shown.Count(t => t.Game.Source == source);
-            if (n > 0) Accounts.Add(new AccountRow(SourceIds.DisplayName(source), $"{n} {(n == 1 ? "game" : "games")}", false, false, null));
-        }
+        RecentlyAdded.Clear();
+        if (ShowFree) return;
+        foreach (var t in Visible().OrderByDescending(t => t.Game.FirstSeen).Take(6)) RecentlyAdded.Add(t);
     }
 
     async Task LoadWeekAsync()
@@ -164,5 +142,8 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     void SeeAll() => shell.Navigate(Tab.Library);
 
     [RelayCommand]
-    void Manage() => shell.Navigate(Tab.Settings, "accounts");
+    void SeeDeals() => shell.Navigate(Tab.Deals);
+
+    [RelayCommand]
+    void OpenGame(GameTileViewModel? tile) => shell.OpenDetails(tile);
 }

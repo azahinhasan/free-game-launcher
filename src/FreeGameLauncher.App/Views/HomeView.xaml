@@ -1,8 +1,9 @@
-<UserControl x:Class="FreeGameLauncher.App.Views.HomeView"
+﻿<UserControl x:Class="FreeGameLauncher.App.Views.HomeView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:FreeGameLauncher.App.ViewModels"
-             xmlns:c="clr-namespace:FreeGameLauncher.App.Controls">
+             xmlns:c="clr-namespace:FreeGameLauncher.App.Controls"
+             xmlns:svc="clr-namespace:FreeGameLauncher.App.Services">
   <!-- Home: two columns 2:1, two rows 47:53 (01-home.png) -->
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -77,11 +78,11 @@
       </DockPanel>
     </Border>
 
-    <!-- Right column: its own split, so the weekly card stays short and Accounts gets the room. -->
+    <!-- Right column: its own split, so the weekly card stays short and Free to keep gets the room. -->
     <Grid Grid.Column="2" Grid.RowSpan="3">
     <Grid.RowDefinitions><RowDefinition Height="68*" /><RowDefinition Height="16" /><RowDefinition Height="32*" /></Grid.RowDefinitions>
 
-    <!-- Accounts. Fills the right column when weekly playtime is off. -->
+    <!-- Free to keep (from the Deals page), or Recently added when Deals is off. Fills the right column when weekly playtime is off. -->
     <Border>
       <Border.Style>
         <Style TargetType="Border" BasedOn="{StaticResource Card}">
@@ -89,32 +90,66 @@
           <Style.Triggers><DataTrigger Binding="{Binding ShowWeek}" Value="False"><Setter Property="Grid.RowSpan" Value="3" /></DataTrigger></Style.Triggers>
         </Style>
       </Border.Style>
-      <DockPanel>
-        <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-          <TextBlock Text="Accounts" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
-          <Button Content="Manage" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Command="{Binding ManageCommand}" />
-        </Grid>
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-          <!-- Right margin keeps the scroll bar in its own lane, clear of the Switch buttons -->
-          <ItemsControl ItemsSource="{Binding Accounts}" Focusable="False" Margin="0,0,18,0">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate DataType="{x:Type vm:AccountRow}">
-                <Grid MinHeight="64">
-                  <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                    <TextBlock Text="{Binding Title}" Style="{StaticResource StrongText}" ToolTip="{Binding Title}" />
-                    <TextBlock Text="{Binding Detail}" Style="{StaticResource SmallMutedText}" />
-                  </StackPanel>
-                  <TextBlock Text="Active" Style="{StaticResource StrongText}" FontSize="14" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"
-                             Visibility="{Binding IsActive, Converter={x:Static vm:Converters.Vis}}" />
-                  <Button Content="Switch" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding Switch}"
-                          AutomationProperties.Name="{Binding SwitchName}"
-                          Visibility="{Binding CanSwitch, Converter={x:Static vm:Converters.Vis}}" />
-                </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
-      </DockPanel>
+      <Grid>
+        <!-- Free to keep -->
+        <DockPanel Visibility="{Binding ShowFree, Converter={x:Static vm:Converters.Vis}}">
+          <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Free to keep" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
+            <Button Content="See deals" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Command="{Binding SeeDealsCommand}" />
+          </Grid>
+          <TextBlock DockPanel.Dock="Top" Text="No free games right now. New ones show up here by themselves." Style="{StaticResource MutedText}" TextWrapping="Wrap"
+                     Visibility="{Binding Deals.FreeNowAll.Count, Converter={x:Static vm:Converters.IsZero}}" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <ItemsControl ItemsSource="{Binding Deals.FreeNowAll}" Focusable="False" Margin="0,0,18,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:FreeRow}">
+                  <Button Style="{StaticResource BareButton}" Command="{Binding Open}" Margin="0,0,0,4"
+                          AutomationProperties.Name="{Binding Title, StringFormat=Get {0} in its store}" ToolTip="Opens the store page">
+                    <DockPanel Background="Transparent" Margin="0,6">
+                      <Grid Width="44" Height="52" Margin="0,0,12,0">
+                        <Border CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}" />
+                        <Border CornerRadius="8" svc:WebPicture.Source="{Binding Image}" />
+                      </Grid>
+                      <TextBlock DockPanel.Dock="Right" Text="Owned" Style="{StaticResource SmallMutedText}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                 Visibility="{Binding Owned, Converter={x:Static vm:Converters.Vis}}" />
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding LeftText}" Style="{StaticResource StrongText}" FontSize="14" Foreground="{DynamicResource AccentBrush}"
+                                 VerticalAlignment="Center" Margin="8,0,0,0" Visibility="{Binding Owned, Converter={x:Static vm:Converters.NotVis}}" />
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource StrongText}" />
+                        <TextBlock Text="{Binding Meta}" Style="{StaticResource SmallMutedText}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+        <!-- Recently added: no internet needed -->
+        <DockPanel Visibility="{Binding ShowFree, Converter={x:Static vm:Converters.NotVis}}">
+          <TextBlock DockPanel.Dock="Top" Text="Recently added" Style="{StaticResource Heading2Text}" Margin="0,0,0,8" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <ItemsControl ItemsSource="{Binding RecentlyAdded}" Focusable="False" Margin="0,0,18,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:GameTileViewModel}">
+                  <Button Style="{StaticResource BareButton}" Margin="0,0,0,4" AutomationProperties.Name="{Binding Title}"
+                          Command="{Binding DataContext.OpenGameCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                    <DockPanel Background="Transparent" Margin="0,6">
+                      <Border Width="44" Height="52" Margin="0,0,12,0" CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}">
+                        <Border CornerRadius="8"><Border.Background><ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" /></Border.Background></Border>
+                      </Border>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource StrongText}" />
+                        <TextBlock Text="{Binding SourceName}" Style="{StaticResource SmallMutedText}" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Grid>
     </Border>
 
     <!-- Played this week: seven bars, no chart library -->
