@@ -50,9 +50,10 @@
       </Grid>
     </DataTemplate>
 
+    <!-- A list that needs another choice (Deals, "Choose stores") is hidden until that choice is made -->
     <DataTemplate DataType="{x:Type vm:ListRow}">
       <StackPanel Margin="0,12" IsEnabled="{Binding IsEnabled}">
-        <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding IsEnabled}" Value="False"><Setter Property="Opacity" Value="0.5" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+        <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding IsEnabled}" Value="False"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource RowText}" />

@@ -40,11 +40,11 @@
         <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" IsChecked="{Binding IsDeals}" ToolTip="Deals (Ctrl+3)"
                      Visibility="{Binding ShowDeals, Converter={x:Static vm:Converters.Vis}}"
                      AutomationProperties.Name="Deals" AutomationProperties.ItemStatus="{Binding Deals.DotStatus}">
-          <Grid>
+          <StackPanel Orientation="Horizontal">
             <TextBlock Text="Deals" />
-            <Ellipse Width="8" Height="8" Fill="{DynamicResource AccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-10,0"
+            <Ellipse Width="8" Height="8" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="7,1,0,0"
                      Visibility="{Binding Deals.HasNewFree, Converter={x:Static vm:Converters.Vis}}" />
-          </Grid>
+          </StackPanel>
         </RadioButton>
         <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Settings" IsChecked="{Binding IsSettings}" ToolTip="Settings (Ctrl+4)" />
       </StackPanel>
