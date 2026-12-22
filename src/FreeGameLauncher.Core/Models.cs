@@ -1,0 +1,36 @@
+namespace FreeGameLauncher.Core;
+
+public static class Sources
+{
+    public const string Steam = "steam", Epic = "epic", Ubisoft = "ubisoft", Gog = "gog", Manual = "manual";
+    public static readonly string[] All = [Steam, Epic, Ubisoft, Gog, Manual];
+
+    public static string DisplayName(string source) => source switch
+    {
+        Steam => "Steam", Epic => "Epic Games", Ubisoft => "Ubisoft Connect", Gog => "GOG", Manual => "Manual", _ => source,
+    };
+}
+
+/// <summary>One place games come from: Steam, Epic, Ubisoft, GOG or Manual.</summary>
+public interface IGameSource
+{
+    string Id { get; }
+    Task<SourceStatus> DetectAsync(CancellationToken ct);
+    Task<ScanResult> ScanAsync(CancellationToken ct);
+}
+
+public sealed record SourceStatus(bool Installed, string? InstallPath, string? Message = null);
+
+/// <summary>
+/// A game as found by a scan, identified by Source + SourceId.
+/// LaunchTarget is a URI (steam://...) or an exe path; DetectedAccount is a source account id (SteamID64) or null.
+/// </summary>
+public sealed record ScannedGame(
+    string Source, string SourceId, string Title, string? InstallPath, string? ExePath, string LaunchTarget,
+    long? SizeBytes, string? DetectedAccount = null);
+
+/// <summary>Completed is false when the scan could not finish (e.g. drive missing); sync must then change nothing.</summary>
+public sealed record ScanResult(IReadOnlyList<ScannedGame> Games, IReadOnlyList<string> Warnings, bool Completed)
+{
+    public static ScanResult Failed(string warning) => new([], [warning], false);
+}

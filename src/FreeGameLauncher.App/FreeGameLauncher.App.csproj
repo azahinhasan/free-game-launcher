@@ -19,4 +19,10 @@
     <ProjectReference Include="..\FreeGameLauncher.Core\FreeGameLauncher.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="11.0.1" />
+  </ItemGroup>
+
 </Project>
