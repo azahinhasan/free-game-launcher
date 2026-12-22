@@ -242,7 +242,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             var st = await src.DetectAsync(default);
             var id = src.Id;
             var cfg = S.Source(id);
-            var n = shell.Listed.Count(t => t.Game.Source == id);
+            var n = shell.Shown.Count(t => t.Game.Source == id);
             var where = id == SourceIds.Folder ? $"{S.ScanFolders.Count} {(S.ScanFolders.Count == 1 ? "folder" : "folders")}"
                 : !st.Installed ? "Not found on this PC" : cfg.Path is { Length: > 0 } p ? p : st.InstallPath ?? "Found automatically";
             var synced = cfg.LastSyncAt is { } at ? $"synced {Ago(at)}" : "not synced yet";

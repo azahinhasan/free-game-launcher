@@ -41,7 +41,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     [ObservableProperty] public partial int Columns { get; set; } = 5;
     [ObservableProperty] public partial bool IsNarrow { get; set; }
     public bool ShowWeek => shell.Settings.TrackPlaytime && shell.Settings.HomePlaytime;
-    public int GameCount => shell.Listed.Count(t => !t.Game.Hidden);
+    public int GameCount => shell.Shown.Count();
     public string SeeAllLabel => $"See all {GameCount}";
 
     /// <summary>Called when Home opens: picks the order of the covers, which then stays put while the page is open.</summary>
@@ -67,7 +67,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     }
 
     IEnumerable<GameTileViewModel> Visible() =>
-        shell.Listed.Where(t => !t.Game.Hidden && (shell.Settings.ShowNotInstalled || t.Game.Installed || t.Game.FileMissing));
+        shell.Shown;
 
     /// <summary>Library reloaded while Home is open: keep the order, drop games that are gone, add new ones at the end.</summary>
     public void OnLibraryChanged()
@@ -112,7 +112,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         // Other launchers have one account each; we only know they are there and how many games they have.
         foreach (var source in SourceIds.All.Where(s => s is not (SourceIds.Steam or SourceIds.Manual)))
         {
-            var n = shell.Listed.Count(t => t.Game.Source == source && !t.Game.Hidden);
+            var n = shell.Shown.Count(t => t.Game.Source == source);
             if (n > 0) Accounts.Add(new AccountRow(SourceIds.DisplayName(source), $"{n} {(n == 1 ? "game" : "games")}", false, false, null));
         }
     }

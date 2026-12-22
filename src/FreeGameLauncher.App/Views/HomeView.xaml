@@ -53,8 +53,36 @@
       </Grid>
     </Grid>
 
+    <!-- Your games -->
+    <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource Card}">
+      <DockPanel>
+        <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+          <TextBlock Text="Your games" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Add a game" Style="{StaticResource RaisedButton}" Command="{Binding Shell.AddGameCommand}" Margin="0,0,12,0" />
+            <Button Content="{Binding SeeAllLabel}" Style="{StaticResource RaisedButton}" Command="{Binding SeeAllCommand}" />
+          </StackPanel>
+        </Grid>
+        <ItemsControl ItemsSource="{Binding Covers}" Focusable="False" Margin="0,0,-12,-12" KeyboardNavigation.DirectionalNavigation="Contained">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><UniformGrid Rows="2" Columns="{Binding Columns}" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemContainerStyle>
+            <Style TargetType="ContentPresenter"><Setter Property="Margin" Value="0,0,12,12" /></Style>
+          </ItemsControl.ItemContainerStyle>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate><c:CoverTile /></DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </DockPanel>
+    </Border>
+
+    <!-- Right column: its own split, so the weekly card stays short (40% under the left row) and Accounts gets the room. -->
+    <Grid Grid.Column="2" Grid.RowSpan="3">
+    <Grid.RowDefinitions><RowDefinition Height="68*" /><RowDefinition Height="16" /><RowDefinition Height="32*" /></Grid.RowDefinitions>
+
     <!-- Accounts. Fills the right column when weekly playtime is off. -->
-    <Border Grid.Column="2">
+    <Border>
       <Border.Style>
         <Style TargetType="Border" BasedOn="{StaticResource Card}">
           <Setter Property="Grid.RowSpan" Value="1" />
@@ -88,35 +116,13 @@
       </DockPanel>
     </Border>
 
-    <!-- Your games -->
-    <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource Card}">
-      <DockPanel>
-        <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
-          <TextBlock Text="Your games" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="Add a game" Style="{StaticResource RaisedButton}" Command="{Binding Shell.AddGameCommand}" Margin="0,0,12,0" />
-            <Button Content="{Binding SeeAllLabel}" Style="{StaticResource RaisedButton}" Command="{Binding SeeAllCommand}" />
-          </StackPanel>
-        </Grid>
-        <ItemsControl ItemsSource="{Binding Covers}" Focusable="False" Margin="0,0,-12,-12" KeyboardNavigation.DirectionalNavigation="Contained">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate><UniformGrid Rows="2" Columns="{Binding Columns}" /></ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemContainerStyle>
-            <Style TargetType="ContentPresenter"><Setter Property="Margin" Value="0,0,12,12" /></Style>
-          </ItemsControl.ItemContainerStyle>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate><c:CoverTile /></DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </DockPanel>
-    </Border>
-
     <!-- Played this week: seven bars, no chart library -->
-    <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Card}" Visibility="{Binding ShowWeek, Converter={x:Static vm:Converters.Vis}}">
+    <Border Grid.Row="2" Style="{StaticResource Card}" Visibility="{Binding ShowWeek, Converter={x:Static vm:Converters.Vis}}">
       <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="Played this week" Style="{StaticResource Heading2Text}" />
-        <TextBlock DockPanel.Dock="Top" Text="{Binding WeekTotal}" Style="{StaticResource BigNumberText}" Margin="0,8,0,16" />
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+          <TextBlock DockPanel.Dock="Right" Text="{Binding WeekTotal}" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
+          <TextBlock Text="Played this week" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
+        </DockPanel>
         <ItemsControl ItemsSource="{Binding Week}" Focusable="False" AutomationProperties.Name="Hours played each day this week">
           <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
@@ -137,5 +143,6 @@
         </ItemsControl>
       </DockPanel>
     </Border>
+    </Grid>
   </Grid>
 </UserControl>

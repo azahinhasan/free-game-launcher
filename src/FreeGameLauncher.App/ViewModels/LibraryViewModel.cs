@@ -7,7 +7,7 @@ using FreeGameLauncher.Core.Settings;
 
 namespace FreeGameLauncher.App.ViewModels;
 
-/// <summary>A filter chip with its count. Key: "all", "fav", "hidden", "acc:&lt;id&gt;" or "src:&lt;source&gt;".</summary>
+/// <summary>A filter chip with its count. Key: "all", "fav", "hidden", "src:&lt;source&gt;", or "acc:&lt;steamid&gt;" in the account row.</summary>
 public sealed partial class Chip(string key, string label, int count) : ObservableObject
 {
     public string Key { get; } = key;
@@ -25,10 +25,13 @@ public sealed partial class LibraryViewModel(MainViewModel shell) : ObservableOb
     GameTileViewModel? anchor;
     double width = 1200;
     string chipKey = "all";
+    string accountKey = ""; // a Steam account under the Steam chip; empty is all accounts
     bool loadingChips;
 
     public MainViewModel Shell => shell;
     public ObservableCollection<Chip> Chips { get; } = [];
+    public ObservableCollection<Chip> AccountChips { get; } = [];
+    public bool ShowAccountChips => AccountChips.Count > 0;
     public ObservableCollection<GameRow> Rows { get; } = [];
     public IReadOnlyList<Choice> SortOptions { get; } =
     [
@@ -68,8 +71,8 @@ public sealed partial class LibraryViewModel(MainViewModel shell) : ObservableOb
         {
             Search = shell.Search,
             View = chipKey switch { "fav" => LibraryView.Favourites, "hidden" => LibraryView.Hidden, _ => LibraryView.All },
-            Account = chipKey.StartsWith("acc:") ? chipKey[4..] : null,
-            Source = chipKey.StartsWith("acc:") ? SourceIds.Steam : chipKey.StartsWith("src:") ? chipKey[4..] : null,
+            Account = accountKey.Length > 0 ? accountKey : null,
+            Source = chipKey.StartsWith("src:") ? chipKey[4..] : null,
             Installed = s.ShowNotInstalled ? InstalledFilter.Any : InstalledFilter.Installed,
             Sort = s.SortBy,
             FavouritesFirst = false,
@@ -82,29 +85,44 @@ public sealed partial class LibraryViewModel(MainViewModel shell) : ObservableOb
         Layout(force: true);
     }
 
-    /// <summary>Only chips for launchers and accounts that have games. Hidden is always last.</summary>
+    /// <summary>Only chips for launchers that have games; Hidden is always last. Steam's accounts get their own row under it.</summary>
     void BuildChips()
     {
-        var shown = shell.Listed.Where(t => !t.Game.Hidden && (shell.Settings.ShowNotInstalled || t.Game.Installed || t.Game.FileMissing)).ToList();
+        var shown = shell.Shown.ToList();
         var chips = new List<Chip> { new("all", "All", shown.Count), new("fav", "Favourites", shown.Count(t => t.Game.Favourite)) };
-        foreach (var a in shell.SteamAccounts)
-            if (shown.Count(t => t.Game.Source == SourceIds.Steam && t.Game.Account == a.SourceAccountId) is > 0 and var n) chips.Add(new($"acc:{a.SourceAccountId}", a.Name, n));
-        var unknownSteam = shell.SteamAccounts.Count == 0 ? shown.Count(t => t.Game.Source == SourceIds.Steam) : 0;
-        if (unknownSteam > 0) chips.Add(new($"src:{SourceIds.Steam}", "Steam", unknownSteam));
-        foreach (var src in SourceIds.All.Where(s => s != SourceIds.Steam))
+        foreach (var src in SourceIds.All)
             if (shown.Count(t => t.Game.Source == src) is > 0 and var n) chips.Add(new($"src:{src}", src == SourceIds.Manual ? "Added" : SourceIds.DisplayName(src), n));
         chips.Add(new("hidden", "Hidden", shell.Listed.Count(t => t.Game.Hidden)));
         if (chips.All(c => c.Key != chipKey)) chipKey = "all";
 
+        var accounts = new List<Chip>();
+        if (chipKey == $"src:{SourceIds.Steam}")
+        {
+            var steam = shown.Where(t => t.Game.Source == SourceIds.Steam).ToList();
+            foreach (var a in shell.SteamAccounts)
+                if (steam.Count(t => t.Game.Account == a.SourceAccountId) is > 0 and var n) accounts.Add(new($"acc:{a.SourceAccountId}", a.Name, n));
+            // Worth a row only when the games are spread over more than one account.
+            if (accounts.Count > 1) accounts.Insert(0, new("acc:", "All accounts", steam.Count));
+            else accounts.Clear();
+        }
+        if (accounts.All(c => c.Key != $"acc:{accountKey}")) accountKey = "";
+
         loadingChips = true;
-        Chips.Clear();
+        Fill(Chips, chips, () => chipKey, k => { chipKey = k; accountKey = ""; });
+        Fill(AccountChips, accounts, () => $"acc:{accountKey}", k => accountKey = k[4..]);
+        loadingChips = false;
+        OnPropertyChanged(nameof(ShowAccountChips));
+    }
+
+    void Fill(ObservableCollection<Chip> target, List<Chip> chips, Func<string> current, Action<string> choose)
+    {
+        target.Clear();
         foreach (var c in chips)
         {
-            c.IsChecked = c.Key == chipKey;
-            c.PropertyChanged += (_, e) => { if (!loadingChips && e.PropertyName == nameof(Chip.IsChecked) && c.IsChecked) { chipKey = c.Key; ApplyFilter(); } };
-            Chips.Add(c);
+            c.IsChecked = c.Key == current();
+            c.PropertyChanged += (_, e) => { if (!loadingChips && e.PropertyName == nameof(Chip.IsChecked) && c.IsChecked) { choose(c.Key); ApplyFilter(); } };
+            target.Add(c);
         }
-        loadingChips = false;
     }
 
     /// <summary>Columns fill the width; each cover is at least the size chosen in Settings, in a 2:3 shape.</summary>

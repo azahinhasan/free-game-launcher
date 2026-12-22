@@ -26,14 +26,28 @@
 
     <!-- Filter chips, or the selection bar in select mode -->
     <Grid DockPanel.Dock="Top" Margin="0,0,0,16" MinHeight="44">
-      <ItemsControl ItemsSource="{Binding Chips}" Focusable="False" Visibility="{Binding SelectMode, Converter={x:Static vm:Converters.NotVis}}">
-        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate DataType="{x:Type vm:Chip}">
-            <RadioButton Style="{StaticResource FilterChip}" GroupName="LibraryChips" Content="{Binding Text}" IsChecked="{Binding IsChecked}" Margin="0,0,8,8" />
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+      <StackPanel Visibility="{Binding SelectMode, Converter={x:Static vm:Converters.NotVis}}">
+        <ItemsControl ItemsSource="{Binding Chips}" Focusable="False" AutomationProperties.Name="Platforms">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="{x:Type vm:Chip}">
+              <RadioButton Style="{StaticResource FilterChip}" GroupName="LibraryChips" Content="{Binding Text}" IsChecked="{Binding IsChecked}" Margin="0,0,8,8" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <!-- Steam accounts, shown under the Steam chip -->
+        <DockPanel Visibility="{Binding ShowAccountChips, Converter={x:Static vm:Converters.Vis}}" Margin="0,4,0,0">
+          <TextBlock DockPanel.Dock="Left" Text="Steam account" Style="{StaticResource SmallMutedText}" VerticalAlignment="Top" Margin="0,10,12,0" />
+          <ItemsControl ItemsSource="{Binding AccountChips}" Focusable="False" AutomationProperties.Name="Steam accounts">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:Chip}">
+                <RadioButton Style="{StaticResource FilterChip}" GroupName="AccountChips" Content="{Binding Text}" IsChecked="{Binding IsChecked}" Margin="0,0,8,8" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </DockPanel>
+      </StackPanel>
       <Grid Visibility="{Binding SelectMode, Converter={x:Static vm:Converters.Vis}}">
         <TextBlock Text="{Binding SelectedText}" Style="{StaticResource StrongText}" VerticalAlignment="Center" />
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

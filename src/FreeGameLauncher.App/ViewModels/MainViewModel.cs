@@ -200,6 +200,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Every game not removed whose launcher is on, hidden and not installed ones included. Pages filter further.</summary>
     public IReadOnlyList<GameTileViewModel> Listed { get; private set; } = [];
+    /// <summary>What Home and the Library count and show: not hidden, and installed unless Settings shows the rest.</summary>
+    public IEnumerable<GameTileViewModel> Shown => Listed.Where(t => !t.Game.Hidden && (Settings.ShowNotInstalled || t.Game.Installed || t.Game.FileMissing));
     public IReadOnlyList<Account> SteamAccounts { get; private set; } = [];
     public uint ActiveSteamAccount { get; private set; }
     public bool HasGames => Listed.Any(t => !t.Game.Hidden);
