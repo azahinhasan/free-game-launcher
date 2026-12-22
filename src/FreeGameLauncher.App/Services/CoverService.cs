@@ -10,36 +10,44 @@ using FreeGameLauncher.Core.Steam;
 namespace FreeGameLauncher.App.Services;
 
 /// <summary>
-/// Cover order (plan section 11): the user's image, Steam's local cache, a download, else a plain tile.
-/// Never blocks the library: everything runs off the UI thread.
+/// Pictures for a game. Cover (2:3): the user's picture, Steam's local cache, a download, else none.
+/// Hero (wide, for Home): Steam's local cache, a download, else none (the view then uses the cover).
+/// Never blocks the UI: lookups, downloads and decoding run off the UI thread.
 /// </summary>
 public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAllowed)
 {
+    public enum Kind { Cover, Hero }
+
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     readonly ConcurrentDictionary<string, bool> failed = new();
+    readonly ConcurrentDictionary<string, string?> appIds = new();
     readonly SemaphoreSlim downloads = new(4);
 
-    public async Task<ImageSource?> LoadAsync(Game g, int decodeWidth)
+    public Task<ImageSource?> LoadAsync(Game g, int decodeWidth) => LoadAsync(g, Kind.Cover, decodeWidth);
+
+    public async Task<ImageSource?> LoadAsync(Game g, Kind kind, int decodeWidth)
     {
         try
         {
-            var path = await FindAsync(g);
+            var path = await FindAsync(g, kind);
             return path is null ? null : await Task.Run(() => Decode(path, decodeWidth));
         }
         catch (Exception e)
         {
-            Serilog.Log.Debug(e, "Cover failed for game {Id}", g.Id);
+            Serilog.Log.Debug(e, "{Kind} failed for game {Id}", kind, g.Id);
             return null;
         }
     }
 
-    async Task<string?> FindAsync(Game g)
+    async Task<string?> FindAsync(Game g, Kind kind)
     {
-        if (g.CustomCover is { } custom && File.Exists(custom)) return custom;
         var isSteam = g.Source == SourceIds.Steam;
-        if (isSteam && steam().CoverPath(g.SourceId) is { } cached) return cached;
+        if (kind == Kind.Cover && g.CustomCover is { } custom && File.Exists(custom)) return custom;
+        if (isSteam && (kind == Kind.Cover ? steam().CoverPath(g.SourceId) : steam().HeroPath(g.SourceId)) is { } cached) return cached;
+
         // Source ids can be paths (game folders), so hash them for the file name.
-        var key = isSteam ? $"steam_{g.SourceId}" : $"{g.Source}_{Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(g.SourceId)))[..16]}";
+        var gameKey = isSteam ? $"steam_{g.SourceId}" : $"{g.Source}_{Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(g.SourceId)))[..16]}";
+        var key = kind == Kind.Cover ? gameKey : gameKey + "_hero";
         var file = Path.Combine(AppPaths.Covers, key + ".jpg");
         if (File.Exists(file)) return file;
         if (!downloadAllowed() || failed.ContainsKey(key)) return null;
@@ -47,12 +55,13 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         await downloads.WaitAsync();
         try
         {
-            // Other launchers: find the same game on the Steam store by title (no API key) and use its cover.
-            var appId = isSteam ? g.SourceId : CoverSearch.PickMatch(g.Title, await Http.GetStringAsync(CoverSearch.SearchUrl(g.Title)));
+            // Other launchers: find the same game on the Steam store by title (no API key) and use its pictures.
+            var appId = isSteam ? g.SourceId : await MatchAsync(gameKey, g.Title);
             if (appId is null) { failed[key] = true; return null; }
-            var bytes = await TryGetBytesAsync(CoverSearch.LegacyCoverUrl(appId));
-            // Newer apps: the cover lives under a hashed path that the store API names.
-            if (bytes is null && CoverSearch.CoverUrlFromAssets(appId, await Http.GetStringAsync(CoverSearch.AssetsUrl(appId))) is { } url)
+            var (legacy, asset) = kind == Kind.Cover ? ("library_600x900.jpg", "library_capsule_2x") : ("library_hero.jpg", "library_hero");
+            var bytes = await TryGetBytesAsync(CoverSearch.LegacyCoverUrl(appId, legacy));
+            // Newer apps: the picture lives under a hashed path that the store API names.
+            if (bytes is null && CoverSearch.CoverUrlFromAssets(appId, await Http.GetStringAsync(CoverSearch.AssetsUrl(appId)), asset) is { } url)
                 bytes = await TryGetBytesAsync(url);
             if (bytes is null) { failed[key] = true; return null; }
             Directory.CreateDirectory(AppPaths.Covers);
@@ -61,8 +70,14 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
             File.Move(temp, file, overwrite: true);
             return file;
         }
-        catch (Exception e) { Serilog.Log.Debug(e, "Cover download failed for {Title}", g.Title); failed[key] = true; return null; }
+        catch (Exception e) { Serilog.Log.Debug(e, "Picture download failed for {Title}", g.Title); failed[key] = true; return null; }
         finally { downloads.Release(); }
+    }
+
+    async Task<string?> MatchAsync(string gameKey, string title)
+    {
+        if (appIds.TryGetValue(gameKey, out var known)) return known;
+        return appIds[gameKey] = CoverSearch.PickMatch(title, await Http.GetStringAsync(CoverSearch.SearchUrl(title)));
     }
 
     static async Task<byte[]?> TryGetBytesAsync(string url)
@@ -71,7 +86,7 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         return resp.IsSuccessStatusCode ? await resp.Content.ReadAsByteArrayAsync() : null;
     }
 
-    static BitmapImage Decode(string path, int width)
+    public static BitmapImage Decode(string path, int width)
     {
         var img = new BitmapImage();
         img.BeginInit();
@@ -84,9 +99,11 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         return img;
     }
 
+    /// <summary>Deletes downloaded pictures. Pictures the user chose live elsewhere and are kept.</summary>
     public void ClearCache()
     {
         failed.Clear();
+        appIds.Clear();
         if (Directory.Exists(AppPaths.Covers))
             foreach (var f in Directory.GetFiles(AppPaths.Covers)) File.Delete(f);
     }

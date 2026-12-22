@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -15,6 +14,19 @@ using Microsoft.Win32;
 
 namespace FreeGameLauncher.App.ViewModels;
 
+public enum Tab { Home, Library, Settings }
+
+/// <summary>An entry of the right-click menu. Null Label is a separator.</summary>
+public sealed record MenuEntry(string? Label, Func<Task>? Run = null)
+{
+    public static readonly MenuEntry Separator = new((string?)null);
+    public IRelayCommand Command => new AsyncRelayCommand(() => Run?.Invoke() ?? Task.CompletedTask);
+}
+
+/// <summary>
+/// The shell: which page is shown, the layer above it (details panel, dialogs, launch panel, messages),
+/// the library data every page shares, and the actions on games.
+/// </summary>
 public sealed partial class MainViewModel : ObservableObject
 {
     readonly LibraryDb db;
@@ -25,223 +37,229 @@ public sealed partial class MainViewModel : ObservableObject
     readonly IRegistry registry;
     readonly IProcesses processes;
 
+    readonly Dictionary<long, GameTileViewModel> tiles = [];
     List<Game> games = [];
-    readonly Dictionary<long, GameTileViewModel> tileCache = [];
-    List<GameTileViewModel> visible = [];
-    GameTileViewModel? anchor;
-    int columns = 5;
-    double gridWidth = 800;
     CancellationTokenSource? launchCts;
-    bool loading;
+    TaskCompletionSource<bool>? panelQuestion;
+    bool switchedThisLaunch;
+    long? launchingId;
 
     public MainViewModel(LibraryDb db, SyncEngine sync, GameLauncher launcher, SettingsService settings, CoverService covers, IRegistry registry, IProcesses processes)
     {
         (this.db, this.sync, this.launcher, this.settings, this.covers, this.registry, this.processes) = (db, sync, launcher, settings, covers, registry, processes);
-        var s = settings.Current;
-        loading = true;
-        Sort = s.SortBy;
-        FavouritesFirst = s.FavouritesFirst;
-        Installed = s.ShowNotInstalled ? InstalledFilter.Any : InstalledFilter.Installed;
-        SelectedView = Views[0];
-        loading = false;
-        launcher.StatusChanged += st => Application.Current.Dispatcher.Invoke(() => Launch = st);
-        settings.Changed += OnSettingsChanged;
+        Home = new HomeViewModel(this);
+        Library = new LibraryViewModel(this);
+        launcher.StatusChanged += st => Application.Current.Dispatcher.Invoke(() => OnLaunchStatus(st));
+        settings.Changed += () =>
+        {
+            SettingsChanged?.Invoke();
+            if (Page == Home) Home.OnLibraryChanged();
+            if (Page == Library) Library.ApplyFilter();
+        };
+        LibraryChanged += () =>
+        {
+            if (Page == Home) Home.OnLibraryChanged();
+            if (Page == Library) Library.ApplyFilter();
+        };
     }
 
-    // ---- sidebar and toolbar ----
+    // ---- services the pages use ----
 
-    public ObservableCollection<GameRow> Rows { get; } = [];
-    public ObservableCollection<SidebarItem> Views { get; } =
-    [
-        new("All games", LibraryView.All), new("Favourites", LibraryView.Favourites), new("New", LibraryView.New),
-        new("Never played", LibraryView.NeverPlayed), new("Hidden", LibraryView.Hidden), new("Removed", LibraryView.Removed),
-    ];
-    public ObservableCollection<SidebarItem> SourceItems { get; } = [];
-    public ObservableCollection<AccountItem> Accounts { get; } = [];
-    public ObservableCollection<SidebarItem> Tags { get; } = [];
-    public IReadOnlyList<SortBy> SortOptions { get; } = Enum.GetValues<SortBy>();
-    public IReadOnlyList<InstalledFilter> InstalledOptions { get; } = Enum.GetValues<InstalledFilter>();
+    public LibraryDb Db => db;
+    public SyncEngine Sync => sync;
+    public AppSettings Settings => settings.Current;
+    public SettingsService SettingsStore => settings;
+    public CoverService Covers => covers;
+    public IProcesses Processes => processes;
+    public event Action? SettingsChanged;
+    /// <summary>Raised after the library was reloaded.</summary>
+    public event Action? LibraryChanged;
 
-    [ObservableProperty] public partial string Search { get; set; } = "";
-    [ObservableProperty] public partial SidebarItem? SelectedView { get; set; }
-    [ObservableProperty] public partial SidebarItem? SelectedSource { get; set; }
-    [ObservableProperty] public partial AccountItem? SelectedAccount { get; set; }
-    [ObservableProperty] public partial SidebarItem? SelectedTag { get; set; }
-    [ObservableProperty] public partial SortBy Sort { get; set; }
-    [ObservableProperty] public partial bool FavouritesFirst { get; set; }
-    [ObservableProperty] public partial InstalledFilter Installed { get; set; }
-    [ObservableProperty] public partial GameTileViewModel? Details { get; set; }
-    [ObservableProperty] public partial string Status { get; set; } = "";
-    [ObservableProperty] public partial bool IsSyncing { get; set; }
-    [ObservableProperty] public partial int VisibleCount { get; set; }
+    // ---- pages ----
+
+    public HomeViewModel Home { get; }
+    public LibraryViewModel Library { get; }
+    public NoGamesViewModel NoGames { get; } = new();
+    SettingsViewModel? settingsPage;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(LaunchVisible), nameof(LaunchActive))]
-    public partial LaunchStatus? Launch { get; set; }
+    [NotifyPropertyChangedFor(nameof(ShowTabs))]
+    public partial object? Page { get; set; }
 
-    public bool LaunchVisible => Launch is not null;
-    public bool LaunchActive => Launch?.IsActive == true;
-    public bool IsRemovedView => SelectedView?.Value is LibraryView.Removed;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHome), nameof(IsLibrary), nameof(IsSettings))]
+    public partial Tab? CurrentTab { get; set; }
 
-    public int TileWidth => settings.Current.CoverSize switch { CoverSize.Small => 110, CoverSize.Large => 200, _ => 150 };
-    public int TileHeight => TileWidth * 3 / 2;
-    public bool ShowTitles => settings.Current.ShowTitlesUnderCovers;
+    public bool ShowTabs => Page is not SetupViewModel;
+    public bool IsHome { get => CurrentTab == Tab.Home; set { if (value) Navigate(Tab.Home); } }
+    public bool IsLibrary { get => CurrentTab == Tab.Library; set { if (value) Navigate(Tab.Library); } }
+    public bool IsSettings { get => CurrentTab == Tab.Settings; set { if (value) Navigate(Tab.Settings); } }
 
-    partial void OnSearchChanged(string value) => ApplyFilter();
-    partial void OnSelectedViewChanged(SidebarItem? value) { OnPropertyChanged(nameof(IsRemovedView)); ApplyFilter(); }
-    partial void OnSelectedSourceChanged(SidebarItem? value) => ApplyFilter();
-    partial void OnSelectedAccountChanged(AccountItem? value) => ApplyFilter();
-    partial void OnSelectedTagChanged(SidebarItem? value) => ApplyFilter();
-    partial void OnInstalledChanged(InstalledFilter value) => ApplyFilter();
-    partial void OnSortChanged(SortBy value) { if (!loading) { settings.Current.SortBy = value; settings.Save(); } ApplyFilter(); }
-    partial void OnFavouritesFirstChanged(bool value) { if (!loading) { settings.Current.FavouritesFirst = value; settings.Save(); } ApplyFilter(); }
-
-    void OnSettingsChanged()
+    public void Navigate(Tab tab, string? settingsSection = null)
     {
-        OnPropertyChanged(nameof(TileWidth));
-        OnPropertyChanged(nameof(TileHeight));
-        OnPropertyChanged(nameof(ShowTitles));
-        // Cover size changes the decode width, so rebuild tiles.
-        tileCache.Clear();
-        _ = RefreshAsync();
+        if (Page is SetupViewModel) return;
+        CurrentTab = tab;
+        switch (tab)
+        {
+            case Tab.Settings:
+                settingsPage ??= new SettingsViewModel(this);
+                settingsPage.Open(settingsSection);
+                Page = settingsPage;
+                break;
+            case Tab.Home when HasGames:
+                Home.OnShown();
+                Page = Home;
+                break;
+            case Tab.Library when HasGames:
+                Library.ApplyFilter();
+                Page = Library;
+                break;
+            default:
+                Page = NoGames;
+                break;
+        }
     }
 
-    // ---- loading and filtering ----
+    [RelayCommand]
+    void Go(string? tab)
+    {
+        if (Enum.TryParse<Tab>(tab, out var t)) Navigate(t);
+    }
+
+    public void StartSetup() => (CurrentTab, Page) = (null, new SetupViewModel(this));
+
+    public void FinishSetup()
+    {
+        settings.Current.FirstRunDone = true;
+        settings.Save();
+        Page = null;
+        Navigate(settings.Current.OpenOn == StartPage.Library ? Tab.Library : Tab.Home);
+    }
+
+    // ---- search (works from every page and jumps to the Library) ----
+
+    [ObservableProperty] public partial string Search { get; set; } = "";
+
+    partial void OnSearchChanged(string value)
+    {
+        if (value.Trim().Length > 0 && CurrentTab is not null && CurrentTab != Tab.Library) Navigate(Tab.Library);
+        Library.ApplyFilter();
+    }
+
+    // ---- the layer above the page ----
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOverlay))]
+    public partial GameDetailsViewModel? Details { get; set; }
+
+    /// <summary>A <see cref="DialogViewModel"/> or the <see cref="AddGameViewModel"/>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOverlay))]
+    public partial ObservableObject? Dialog { get; set; }
+
+    public bool HasOverlay => Details is not null || Dialog is not null;
+    public LaunchPanelViewModel Launch { get; } = new();
+    public ToastViewModel Toast { get; } = new();
+
+    /// <summary>Shows a dialog over the page and waits for the answer. A dialog asked from another one comes back to it after.</summary>
+    public async Task<object?> AskAsync(DialogViewModel d)
+    {
+        var previous = Dialog;
+        Dialog = d;
+        try { return await d.Result; }
+        finally { if (Dialog == d) Dialog = previous; }
+    }
+
+    public async Task<bool> ConfirmAsync(string title, string text, string yes, string? text2 = null, ButtonKind kind = ButtonKind.Primary) =>
+        await AskAsync(new DialogViewModel
+        {
+            Title = title, Text = text, Text2 = text2,
+            Buttons = [new("Cancel"), new(yes, true, kind)],
+        }) is true;
+
+    public Task InfoAsync(string title, string text) => AskAsync(new DialogViewModel { Title = title, Text = text, Buttons = [new("OK", true, ButtonKind.Primary)] });
+
+    /// <summary>Esc: close the top-most thing, else clear the search.</summary>
+    [RelayCommand]
+    void Escape()
+    {
+        if (Dialog is not null) CloseOverlay();
+        else if (Details is not null) Details = null;
+        else if (Search.Length > 0) Search = "";
+    }
+
+    [RelayCommand]
+    void CloseOverlay()
+    {
+        if (Dialog is DialogViewModel d) d.Cancel();
+        else if (Dialog is not null) Dialog = null;
+        else Details = null;
+    }
+
+    // ---- library data ----
+
+    /// <summary>Every game not removed whose launcher is on, hidden and not installed ones included. Pages filter further.</summary>
+    public IReadOnlyList<GameTileViewModel> Listed { get; private set; } = [];
+    public IReadOnlyList<Account> SteamAccounts { get; private set; } = [];
+    public uint ActiveSteamAccount { get; private set; }
+    public bool HasGames => Listed.Any(t => !t.Game.Hidden);
+    [ObservableProperty] public partial bool IsSyncing { get; set; }
+
+    public GameTileViewModel? Tile(long id) => tiles.GetValueOrDefault(id);
+
+    public bool SourceEnabled(string source) => settings.Current.Sources.GetValueOrDefault(source)?.Enabled != false;
+
+    public string? AccountName(string? id) => id is null ? null : SteamAccounts.FirstOrDefault(a => a.SourceAccountId == id)?.Name;
 
     public async Task RefreshAsync()
     {
         games = await db.GetGamesAsync();
-        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == SourceIds.Steam).ToList();
-        var names = (await db.GetAccountsAsync(true)).ToDictionary(a => a.SourceAccountId);
-        var active = sync.Steam.ActiveAccountId;
+        SteamAccounts = (await db.GetAccountsAsync()).Where(a => a.Source == SourceIds.Steam).ToList();
+        var all = (await db.GetAccountsAsync(true)).ToDictionary(a => a.SourceAccountId);
+        ActiveSteamAccount = sync.Steam.ActiveAccountId;
+        var many = SteamAccounts.Count > 1;
 
         foreach (var g in games)
         {
-            if (tileCache.TryGetValue(g.Id, out var t)) t.Update(g);
-            else tileCache[g.Id] = t = new GameTileViewModel(g, covers, TileWidth);
-            var acc = g.Account is { } id ? names.GetValueOrDefault(id) : null;
-            t.AccountName = g.Source != SourceIds.Steam ? null : acc?.Name ?? (g.Account is null ? "Account unknown" : g.Account);
-            t.AccountBrush = Colours.Brush(acc?.Colour);
+            var acc = g.Account is { } id ? all.GetValueOrDefault(id) : null;
+            var willSwitch = many && g.Source == SourceIds.Steam && g.Account is { } a && SteamInstall.ToAccountId(a) != ActiveSteamAccount;
+            var state = launchingId == g.Id && launcher.Current is { IsActive: true } cur ? cur.State : (LaunchState?)null;
+            var ctx = new TileContext(g.Source == SourceIds.Steam ? acc?.Name : null, willSwitch, state);
+            if (!tiles.TryGetValue(g.Id, out var t)) tiles[g.Id] = t = new GameTileViewModel(g, covers, 360);
+            t.Update(g, ctx);
         }
-        foreach (var gone in tileCache.Keys.Except(games.Select(g => g.Id)).ToList()) tileCache.Remove(gone);
+        foreach (var gone in tiles.Keys.Except(games.Select(g => g.Id)).ToList()) tiles.Remove(gone);
 
-        var listed = games.Where(g => !g.Removed && !g.Hidden).ToList();
-        var selectedAccount = SelectedAccount?.Id;
-        Accounts.Clear();
-        Accounts.Add(new AccountItem(null, "All accounts") { Count = listed.Count });
-        foreach (var a in accounts)
-            Accounts.Add(new AccountItem(a, a.Name) { IsActive = SteamInstall.ToAccountId(a.SourceAccountId) == active, Count = listed.Count(g => g.Account == a.SourceAccountId) });
-        SelectedAccount = Accounts.FirstOrDefault(a => a.Id == selectedAccount) ?? Accounts[0];
+        Listed = games.Where(g => !g.Removed && SourceEnabled(g.Source)).Select(g => tiles[g.Id]).ToList();
+        OnPropertyChanged(nameof(HasGames));
+        LibraryChanged?.Invoke();
+        if (Details is { } d) Details = tiles.TryGetValue(d.Tile.Id, out var still) && !still.Game.Removed ? d : null;
 
-        var selectedSource = SelectedSource?.Value as string;
-        SourceItems.Clear();
-        SourceItems.Add(new SidebarItem("All sources", null) { Count = listed.Count });
-        foreach (var s in SourceIds.All.Where(s => games.Any(g => g.Source == s)))
-            SourceItems.Add(new SidebarItem(SourceIds.DisplayName(s), s) { Count = listed.Count(g => g.Source == s) });
-        SelectedSource = SourceItems.FirstOrDefault(s => (s.Value as string) == selectedSource) ?? SourceItems[0];
-
-        var selectedTag = SelectedTag?.Value as string;
-        Tags.Clear();
-        Tags.Add(new SidebarItem("All tags", null));
-        foreach (var t in await db.GetTagsAsync()) Tags.Add(new SidebarItem(t, t) { Count = listed.Count(g => g.Tags.Contains(t)) });
-        SelectedTag = Tags.FirstOrDefault(t => (t.Value as string) == selectedTag) ?? Tags[0];
-
-        foreach (var v in Views) v.Count = new LibraryQuery { View = (LibraryView)v.Value!, Installed = Installed }.Apply(games).Count;
-        ApplyFilter();
-        if (Details is not null) Details = tileCache.GetValueOrDefault(Details.Game.Id);
+        // Show "No games yet" in place of Home and the Library, and leave it when games arrive.
+        if (CurrentTab is Tab.Home or Tab.Library && (Page == NoGames) == HasGames) Navigate(CurrentTab.Value);
     }
-
-    LibraryQuery Query => new()
-    {
-        Search = Search,
-        View = SelectedView?.Value as LibraryView? ?? LibraryView.All,
-        Source = SelectedSource?.Value as string,
-        Account = SelectedAccount?.Id,
-        Tag = SelectedTag?.Value as string,
-        Installed = Installed,
-        Sort = Sort,
-        FavouritesFirst = FavouritesFirst,
-    };
-
-    void ApplyFilter()
-    {
-        if (loading) return;
-        visible = Query.Apply(games).Select(g => tileCache[g.Id]).ToList();
-        foreach (var t in tileCache.Values.Except(visible)) t.IsSelected = false;
-        VisibleCount = visible.Count;
-        RebuildRows();
-    }
-
-    /// <summary>Covers sit in rows inside a virtualising list (WrapPanel does not virtualise).</summary>
-    void RebuildRows()
-    {
-        Rows.Clear();
-        foreach (var chunk in visible.Chunk(columns)) Rows.Add(new GameRow(chunk));
-    }
-
-    public void SetGridWidth(double width)
-    {
-        gridWidth = width;
-        var c = Math.Max(1, (int)((width - 24) / (TileWidth + 12)));
-        if (c == columns) return;
-        columns = c;
-        RebuildRows();
-    }
-
-    // ---- selection ----
-
-    public void Select(GameTileViewModel tile, bool ctrl, bool shift)
-    {
-        if (shift && anchor is not null && visible.Contains(anchor))
-        {
-            var (a, b) = (visible.IndexOf(anchor), visible.IndexOf(tile));
-            if (!ctrl) foreach (var t in visible) t.IsSelected = false;
-            for (var i = Math.Min(a, b); i <= Math.Max(a, b); i++) visible[i].IsSelected = true;
-        }
-        else if (ctrl) { tile.IsSelected = !tile.IsSelected; anchor = tile; }
-        else
-        {
-            foreach (var t in visible) t.IsSelected = false;
-            tile.IsSelected = true;
-            anchor = tile;
-        }
-        Details = tile.IsSelected ? tile : visible.FirstOrDefault(t => t.IsSelected);
-    }
-
-    /// <summary>Right-click keeps a multi-selection if the tile is part of it.</summary>
-    public void SelectForMenu(GameTileViewModel tile)
-    {
-        if (!tile.IsSelected) Select(tile, false, false);
-        else Details = tile;
-    }
-
-    public void SelectAll()
-    {
-        foreach (var t in visible) t.IsSelected = true;
-    }
-
-    List<Game> Targets => visible.Where(t => t.IsSelected).Select(t => t.Game).DefaultIfEmpty(Details?.Game).OfType<Game>().ToList();
 
     // ---- sync ----
 
     [RelayCommand]
-    public async Task SyncNowAsync() => await SyncAsync(null);
+    public async Task SyncNowAsync() => await SyncAsync(null, announce: true);
 
-    public async Task SyncAsync(string? source)
+    public async Task SyncAsync(string? source, bool announce = false)
     {
         IsSyncing = true;
-        Status = "Syncing...";
         try
         {
             var summary = await sync.SyncAsync(source);
-            settings.Save(); // keeps per-source last sync result
-            Status = $"Sync: {summary}" + (summary.Warnings.Count > 0 ? $" · {summary.Warnings[0]}" : "");
+            settings.SaveQuietly(); // keeps each launcher's last sync result
             foreach (var w in summary.Warnings) Serilog.Log.Warning("Sync warning: {Warning}", w);
+            if (announce || summary.Added > 0)
+                Toast.Show(summary.Added > 0 ? $"{summary.Added} new {(summary.Added == 1 ? "game" : "games")} added"
+                    : summary.Warnings.Count > 0 ? summary.Warnings[0] : "Library is up to date");
         }
         catch (Exception e)
         {
             Serilog.Log.Error(e, "Sync failed");
-            Status = $"Sync failed: {e.Message}. Try again, or check the logs in Settings > Advanced.";
+            Toast.Show("Sync did not finish. Try again, or open the logs in Settings, Advanced.");
         }
         finally { IsSyncing = false; }
         await RefreshAsync();
@@ -250,264 +268,386 @@ public sealed partial class MainViewModel : ObservableObject
     // ---- playing ----
 
     [RelayCommand]
-    async Task PlayAsync(GameTileViewModel? tile) => await PlayGameAsync((tile ?? Details)?.Game, null);
-
-    [RelayCommand]
-    async Task PlayWithAsync(string? accountId)
+    public async Task PlayAsync(GameTileViewModel? tile)
     {
-        if (Details?.Game is { Source: SourceIds.Steam } g && accountId is not null) await PlayGameAsync(g, accountId);
+        if (tile is null || !tile.CanPlay) return;
+        var g = tile.Game;
+        if (g.FileMissing) { await LocateAsync(tile); return; }
+        if (!g.Installed) { OpenInLauncher(g); return; }
+        await PlayGameAsync(g, null);
     }
 
     public async Task PlayByIdAsync(long id)
     {
-        if (await db.GetGameAsync(id) is { } g) await PlayGameAsync(g, null);
-        else Dialogs.Error("That game is no longer in the library.", "Sync, or create the shortcut again.");
+        if (Tile(id) is { } t) await PlayAsync(t);
+        else Toast.Show("That game is no longer in the library. Make the shortcut again.");
     }
 
-    async Task PlayGameAsync(Game? game, string? account)
+    async Task PlayGameAsync(Game game, string? account)
     {
-        if (game is null) return;
         if (launcher.Current?.IsActive == true)
         {
-            Launch = new LaunchStatus(game, LaunchState.Failed, $"Already starting {launcher.Current.Game.Title}.", "Wait for it, or press Cancel.");
+            ShowProblem($"{launcher.Current.Game.Title} is still starting", "Wait for it, or press Cancel in its message.", [Close()]);
             return;
         }
         launchCts = new CancellationTokenSource();
+        launchingId = game.Id;
         try { await launcher.LaunchAsync(game, account, launchCts.Token); }
-        finally { launchCts.Dispose(); launchCts = null; }
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    void CancelLaunch() => launchCts?.Cancel();
-
-    [RelayCommand]
-    void CloseLaunchPanel() { if (!LaunchActive) Launch = null; }
-
-    [RelayCommand]
-    void RandomGame()
-    {
-        var pool = visible.Where(t => t.Game.Installed).ToList();
-        if (pool.Count == 0) return;
-        Select(pool[Random.Shared.Next(pool.Count)], false, false);
-        Status = $"Random pick: {Details!.Title}. Press Play to start it.";
-    }
-
-    // ---- game actions ----
-
-    [RelayCommand]
-    async Task ToggleFavouriteAsync()
-    {
-        var t = Targets;
-        if (t.Count == 0) return;
-        await db.SetFavouriteAsync(t.Select(g => g.Id), !t.All(g => g.Favourite));
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task ToggleHiddenAsync()
-    {
-        var t = Targets;
-        if (t.Count == 0) return;
-        await db.SetHiddenAsync(t.Select(g => g.Id), !t.All(g => g.Hidden));
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task RemoveAsync()
-    {
-        var t = Targets;
-        if (t.Count == 0) return;
-        var what = t.Count == 1 ? t[0].Title : $"{t.Count} games";
-        if (!Dialogs.Confirm($"Remove {what} from Free Game Launcher?\n\nThe game files stay on disk, and sync will not add {(t.Count == 1 ? "it" : "them")} back. You can restore {(t.Count == 1 ? "it" : "them")} from Removed.")) return;
-        await db.RemoveAsync(t.Select(g => g.Id));
-        Details = null;
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task RestoreAsync()
-    {
-        foreach (var g in Targets.Where(g => g.Removed)) await db.RestoreAsync(g.Id);
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task EditAsync()
-    {
-        if (Details?.Game is not { } g) return;
-        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == SourceIds.Steam).ToList();
-        if (await FreeGameLauncher.App.Views.EditGameWindow.ShowAsync(Application.Current.MainWindow, g, accounts, db)) await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task ResetEditsAsync()
-    {
-        if (Details?.Game is not { } g) return;
-        if (!Dialogs.Confirm($"Reset the title, cover, notes, account, arguments, working folder and process name of {g.Title} to the scanned values?\n\nFavourite, hidden, tags and playtime are kept.")) return;
-        await db.ResetEditsAsync(g.Id);
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    void OpenFolder()
-    {
-        var folder = Details?.Game.InstallPath;
-        if (folder is not null && Directory.Exists(folder)) WindowsIntegration.OpenFolder(folder);
-        else Dialogs.Error("The install folder was not found.", "The game may not be installed, or its drive is disconnected.");
-    }
-
-    [RelayCommand]
-    void OpenInLauncher()
-    {
-        if (Details?.Game is not { } g) return;
-        if (LauncherLinks.OpenInLauncher(g) is { } link) Try(() => WindowsIntegration.Open(link), $"Could not open {SourceIds.DisplayName(g.Source)}.");
-        else OpenFolder();
-    }
-
-    [RelayCommand]
-    void CreateShortcut()
-    {
-        if (Details?.Game is not { } g) return;
-        Try(() =>
+        finally
         {
-            var path = WindowsIntegration.CreateDesktopShortcut(g);
-            Status = $"Shortcut created: {Path.GetFileName(path)}";
-        }, "Could not create the desktop shortcut.");
-    }
-
-    [RelayCommand]
-    void Uninstall()
-    {
-        if (Details?.Game is not { } g) return;
-        if (g.IsManual || g.Source == SourceIds.Folder)
-        {
-            Dialogs.Info($"{g.Title} was not installed by a launcher, so it has no launcher to uninstall it.\n\nUse the game's own uninstaller, then Remove it from Free Game Launcher.");
-            return;
+            launchCts.Dispose();
+            launchCts = null;
+            launchingId = null;
+            Tile(game.Id)?.SetLaunch(null);
         }
-        if (!Dialogs.Confirm($"Uninstall {g.Title} through {SourceIds.DisplayName(g.Source)}?\n\nThis deletes the game files.")) return;
+        await RefreshAsync();
+    }
+
+    void CancelLaunch()
+    {
+        panelQuestion?.TrySetResult(false);
+        launchCts?.Cancel();
+        Launch.Hide();
+    }
+
+    DialogButton Close() => new("Close", Run: Launch.Hide);
+
+    void ShowProblem(string title, string? text, IEnumerable<DialogButton> buttons) => Launch.Show(title, text, null, buttons, problem: true);
+
+    static List<LaunchStep> Steps(SwitchStage? stage, bool starting, string account, string? game)
+    {
+        var signIn = stage is SwitchStage.EditingLogin or SwitchStage.StartingSteam or SwitchStage.WaitingForSignIn or SwitchStage.FinishSignIn or SwitchStage.Done;
+        var steps = new List<LaunchStep>
+        {
+            new("Close Steam", starting || signIn ? StepState.Done : StepState.Current),
+            new($"Sign in to {account}", starting || stage == SwitchStage.Done ? StepState.Done : signIn ? StepState.Current : StepState.Todo),
+        };
+        if (game is not null) steps.Add(new($"Start {game}", starting ? StepState.Current : StepState.Todo));
+        return steps;
+    }
+
+    /// <summary>Turns each launcher step into what the launch panel and the Play buttons show. The launcher decides; this only shows.</summary>
+    void OnLaunchStatus(LaunchStatus s)
+    {
+        var g = s.Game;
+        Tile(g.Id)?.SetLaunch(s.IsActive ? s.State : null);
+        var cancel = new DialogButton("Cancel", Run: CancelLaunch);
+        var retry = new DialogButton("Try again", Kind: ButtonKind.Primary, Run: () => { Launch.Hide(); _ = PlayGameAsync(g, null); });
+        var openSteam = new DialogButton("Open Steam", Run: () => { Launch.Hide(); OpenUrl("steam://open/main"); });
+        switch (s.State)
+        {
+            case LaunchState.Checking:
+                switchedThisLaunch = false;
+                Launch.Hide();
+                break;
+            case LaunchState.SwitchingAccount:
+                switchedThisLaunch = true;
+                Launch.Show(s.Message, null, Steps(s.Stage, false, s.Account ?? "the account", g.Title), [cancel], false);
+                break;
+            case LaunchState.WaitingForSignIn when s.Stage == SwitchStage.FinishSignIn:
+                Launch.Show(s.Message, s.Advice, null, [cancel, new DialogButton("Show Steam", Kind: ButtonKind.Primary, Run: () => OpenUrl("steam://open/main"))], false);
+                break;
+            case LaunchState.WaitingForSignIn:
+                Launch.Show(s.Message, null, Steps(s.Stage, false, s.Account ?? "the account", g.Title), [cancel], false);
+                break;
+            case LaunchState.Starting when switchedThisLaunch:
+                Launch.Show($"Starting {g.Title}", null, Steps(SwitchStage.Done, true, AccountName(g.Account) ?? "the account", g.Title), [cancel], false);
+                break;
+            case LaunchState.Running:
+                Launch.Show($"{g.Title} is running", settings.Current.TrackPlaytime ? "Playtime is being tracked." : null, null, [Close()], false, TimeSpan.FromSeconds(5));
+                break;
+            case LaunchState.Finished when s.Problem == LaunchProblem.NotTracked:
+                ShowProblem(s.Message, s.Advice, [Close(), new DialogButton("Set process name", Kind: ButtonKind.Primary, Run: () => { Launch.Hide(); if (Tile(g.Id) is { } t) OpenDetails(t); })]);
+                break;
+            case LaunchState.Failed:
+                ShowFailure(s, retry, openSteam);
+                break;
+            default: // Starting without a switch, Finished, Cancelled: the Play button says enough
+                if (!Launch.IsProblem || s.State == LaunchState.Cancelled) Launch.Hide();
+                break;
+        }
+    }
+
+    void ShowFailure(LaunchStatus s, DialogButton retry, DialogButton openSteam)
+    {
+        var g = s.Game;
+        switch (s.Problem)
+        {
+            case LaunchProblem.WrongAccount:
+                ShowProblem($"{g.Title} did not start", $"Steam signed in to a different account than {s.Account ?? "the one this game needs"}. Nothing was started.", [openSteam, retry]);
+                break;
+            case LaunchProblem.NoSavedLogin:
+                ShowProblem($"{s.Account ?? "This account"} needs to sign in once", "In Steam, choose Change Account and sign in with \u201cRemember password\u201d on.", [Close(), openSteam with { Kind = ButtonKind.Primary }]);
+                break;
+            case LaunchProblem.SteamWontClose:
+                ShowProblem("Steam is still open", "It did not close by itself. Close Steam from its tray icon, then try again.", [Close(), retry]);
+                break;
+            case LaunchProblem.FileMissing:
+                ShowProblem(s.Message, s.Advice, [
+                    new DialogButton("Remove", Run: () => { Launch.Hide(); if (Tile(g.Id) is { } t) _ = RemoveAsync([t]); }),
+                    new DialogButton("Find file", Kind: ButtonKind.Primary, Run: () => { Launch.Hide(); if (Tile(g.Id) is { } t) _ = LocateAsync(t); })]);
+                break;
+            case LaunchProblem.NotInstalled:
+                ShowProblem(s.Message, s.Advice, [Close(), new DialogButton($"Open {SourceIds.DisplayName(g.Source)}", Kind: ButtonKind.Primary, Run: () => { Launch.Hide(); OpenInLauncher(g); })]);
+                break;
+            case LaunchProblem.GameRunning:
+                ShowProblem(s.Message, s.Advice, [Close()]);
+                break;
+            default:
+                ShowProblem(s.Message, s.Advice, [Close(), retry]);
+                break;
+        }
+    }
+
+    /// <summary>Asks a question in the launch panel (not a dialog: the rest of the app keeps working).</summary>
+    public Task<bool> AskInPanelAsync(string title, string text, string no, string yes)
+    {
+        panelQuestion?.TrySetResult(false);
+        var q = panelQuestion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Launch.Show(title, text, null, [
+            new DialogButton(no, Run: () => { Launch.Hide(); q.TrySetResult(false); }),
+            new DialogButton(yes, Kind: ButtonKind.Primary, Run: () => { Launch.Hide(); q.TrySetResult(true); })], problem: true);
+        return q.Task;
+    }
+
+    public string? RunningSteamGameTitle()
+    {
+        var id = sync.Steam.RunningAppId;
+        return id == 0 ? null : games.FirstOrDefault(g => g.Source == SourceIds.Steam && g.SourceId == id.ToString())?.Title;
+    }
+
+    /// <summary>Which account owns this game? Rows per account, as in 13-choose-account.</summary>
+    public async Task<string?> ChooseAccountAsync(string title, string text, IReadOnlyList<Account> accounts, string? exclude = null)
+    {
+        var choices = accounts.Where(a => a.SourceAccountId != exclude).Select(a =>
+        {
+            var active = SteamInstall.ToAccountId(a.SourceAccountId) == ActiveSteamAccount;
+            return new DialogChoice(a.Name, active ? "Signed in now" : "Saved login", new DialogButton(active ? "Play" : "Switch and play", a.SourceAccountId, ButtonKind.Primary));
+        }).ToList();
+        return await AskAsync(new DialogViewModel { Title = title, Text = text, Choices = choices, Buttons = [new("Cancel")] }) as string;
+    }
+
+    // ---- switching account without a game (Home's Accounts card, tray, Settings) ----
+
+    public async Task<bool> SwitchSteamAccountAsync(Account a, bool quiet = false)
+    {
+        if (launcher.Current?.IsActive == true) { ShowProblem("A game is starting", "Wait for it to start, then switch.", [Close()]); return false; }
+        if (sync.Steam.RunningAppId != 0)
+        {
+            ShowProblem("A game is already running", $"Close {RunningSteamGameTitle() ?? "it"} first. Switching account restarts Steam, and that could lose your progress.", [Close()]);
+            return false;
+        }
+        var s = settings.Current;
+        using var cts = new CancellationTokenSource();
+        launchCts = cts;
+        var options = new SwitchOptions
+        {
+            SignInTimeout = TimeSpan.FromSeconds(Math.Max(10, s.SignInWait)),
+            StartMinimised = s.SteamMinimised,
+            ConfirmForceClose = s.ForceCloseSteam == AskOrNever.Never ? null
+                : () => AskInPanelAsync("Steam is still open", "It may be saving to the cloud. Wait, or force it to close.", "Wait", "Force close"),
+        };
+        var cancel = new DialogButton("Cancel", Run: CancelLaunch);
+        var progress = new Progress<SwitchStage>(st =>
+        {
+            if (cts.IsCancellationRequested) return;
+            if (st == SwitchStage.FinishSignIn)
+                Launch.Show("Finish signing in to Steam", "Steam needs your password or Steam Guard code.", null, [cancel, new DialogButton("Show Steam", Kind: ButtonKind.Primary, Run: () => OpenUrl("steam://open/main"))], false);
+            else if (st != SwitchStage.Done)
+                Launch.Show($"Switching to {a.Name}", null, Steps(st, false, a.Name, null), [cancel], false);
+        });
+        var ok = false;
+        try
+        {
+            await new SteamAccountSwitcher(sync.Steam, processes, AppPaths.Backups).SwitchAsync(a.SourceAccountId, options, progress, cts.Token);
+            await db.TouchAccountAsync(a.Source, a.SourceAccountId);
+            Launch.Hide();
+            if (!quiet) Toast.Show($"Steam is signed in to {a.Name}");
+            ok = true;
+        }
+        catch (OperationCanceledException) { Launch.Hide(); }
+        catch (SwitchException e)
+        {
+            var title = e.Problem switch
+            {
+                SwitchProblem.NoSavedLogin => $"{a.Name} needs to sign in once",
+                SwitchProblem.WrongAccount => "Steam signed in to a different account",
+                SwitchProblem.SteamWontClose => "Steam is still open",
+                _ => e.Message,
+            };
+            ShowProblem(title, e.Advice, [Close()]);
+        }
+        finally { launchCts = null; }
+        await RefreshAsync();
+        return ok;
+    }
+
+    // ---- actions on games ----
+
+    [RelayCommand]
+    public void OpenDetails(GameTileViewModel? tile)
+    {
+        if (tile is null) return;
+        Details = new GameDetailsViewModel(this, tile);
+    }
+
+    [RelayCommand]
+    public async Task ToggleFavouriteAsync(GameTileViewModel? tile)
+    {
+        if (tile is null) return;
+        await db.SetFavouriteAsync([tile.Id], !tile.IsFavourite);
+        await RefreshAsync();
+    }
+
+    public async Task SetFavouriteAsync(IReadOnlyList<GameTileViewModel> list)
+    {
+        await db.SetFavouriteAsync(list.Select(t => t.Id), !list.All(t => t.IsFavourite));
+        await RefreshAsync();
+    }
+
+    public async Task SetHiddenAsync(IReadOnlyList<GameTileViewModel> list, bool hidden)
+    {
+        var ids = list.Select(t => t.Id).ToList();
+        await db.SetHiddenAsync(ids, hidden);
+        await RefreshAsync();
+        var what = list.Count == 1 ? list[0].Title : $"{list.Count} games";
+        Toast.Show($"{what} {(hidden ? "hidden" : "shown again")}", async () => { await db.SetHiddenAsync(ids, !hidden); await RefreshAsync(); });
+    }
+
+    /// <summary>Asks once, removes, then offers Undo.</summary>
+    public async Task<bool> RemoveAsync(IReadOnlyList<GameTileViewModel> list)
+    {
+        if (list.Count == 0) return false;
+        var one = list.Count == 1;
+        var what = one ? list[0].Title : $"{list.Count} games";
+        if (!await ConfirmAsync($"Remove {what}?",
+                $"{(one ? "It" : "They")} will leave this library, and sync will not add {(one ? "it" : "them")} back. The game files stay on your PC.",
+                "Remove", $"You can restore {(one ? "it" : "them")} in Settings, under Library and sync.")) return false;
+        var ids = list.Select(t => t.Id).ToList();
+        await db.RemoveAsync(ids);
+        if (Details is { } d && ids.Contains(d.Tile.Id)) Details = null;
+        await RefreshAsync();
+        Toast.Show($"{what} removed", async () => { foreach (var id in ids) await db.RestoreAsync(id); await RefreshAsync(); });
+        return true;
+    }
+
+    public async Task AddTagAsync(IReadOnlyList<GameTileViewModel> list)
+    {
+        if (list.Count == 0) return;
+        var tag = await AskAsync(new DialogViewModel
+        {
+            Title = "Add a tag", Text = $"For {(list.Count == 1 ? list[0].Title : $"{list.Count} games")}. Search finds games by their tags.",
+            InputLabel = "Tag", Buttons = [new("Cancel"), new("Add tag", DialogViewModel.InputResult, ButtonKind.Primary)],
+        }) as string;
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        await db.AddTagAsync(list.Select(t => t.Id), tag.Trim());
+        await RefreshAsync();
+    }
+
+    public async Task LocateAsync(GameTileViewModel tile)
+    {
+        var dlg = new OpenFileDialog { Title = $"Find {tile.Title}", Filter = "Programs (*.exe)|*.exe" };
+        if (dlg.ShowDialog(Application.Current.MainWindow) != true) return;
+        await db.SetManualExeAsync(tile.Id, dlg.FileName);
+        await RefreshAsync();
+    }
+
+    public void OpenFolder(Game g)
+    {
+        var folder = g.InstallPath ?? (g.ExePath is { } exe ? Path.GetDirectoryName(exe) : null);
+        if (folder is not null && Directory.Exists(folder)) WindowsIntegration.OpenFolder(folder);
+        else Toast.Show("The install folder was not found. The game may not be installed, or its drive is not connected.");
+    }
+
+    public void OpenInLauncher(Game g)
+    {
+        if (LauncherLinks.OpenInLauncher(g) is { } link) OpenUrl(link);
+        else OpenFolder(g);
+    }
+
+    public void OpenUrl(string target)
+    {
+        try { WindowsIntegration.Open(target); }
+        catch (Exception e) { Serilog.Log.Warning(e, "Could not open {Target}", target); Toast.Show("That could not be opened. The launcher may not be installed."); }
+    }
+
+    void CreateShortcut(Game g)
+    {
+        try
+        {
+            WindowsIntegration.CreateDesktopShortcut(g);
+            Toast.Show($"Shortcut for {g.Title} is on the desktop");
+        }
+        catch (Exception e) { Serilog.Log.Warning(e, "Shortcut failed"); Toast.Show("The desktop shortcut could not be made."); }
+    }
+
+    async Task UninstallAsync(Game g)
+    {
+        var launcherName = SourceIds.DisplayName(g.Source);
+        if (!await ConfirmAsync($"Uninstall {g.Title}?", $"{launcherName} deletes the game files. Your playtime and changes here are kept.", "Uninstall", kind: ButtonKind.Danger)) return;
         if (LauncherLinks.Uninstall(g, registry) is { } u)
-            Try(() => processes.Start(u.Target, u.Args), $"Could not start the uninstaller for {g.Title}.");
+        {
+            try { processes.Start(u.Target, u.Args); }
+            catch (Exception e) { Serilog.Log.Warning(e, "Uninstaller failed"); Toast.Show($"The uninstaller for {g.Title} did not start."); }
+        }
         else
         {
-            OpenInLauncher();
-            Dialogs.Info($"{SourceIds.DisplayName(g.Source)} has no direct uninstall link. It is now open: uninstall {g.Title} there, then sync.");
+            OpenInLauncher(g);
+            Toast.Show($"{launcherName} is open: uninstall {g.Title} there.");
         }
     }
 
-    [RelayCommand]
-    async Task AddTagAsync()
+    async Task PlayWithAnotherAsync(GameTileViewModel tile)
     {
-        var t = Targets;
-        if (t.Count == 0) return;
-        if (Dialogs.AskText($"Tag for {(t.Count == 1 ? t[0].Title : $"{t.Count} games")}:") is { Length: > 0 } tag)
+        var id = await ChooseAccountAsync($"Play {tile.Title} with which account?", "This time only. The game's saved account stays the same.", SteamAccounts, tile.Game.Account);
+        if (id is not null) await PlayGameAsync(tile.Game, id);
+    }
+
+    /// <summary>The right-click menu for a cover. Items that do not apply are left out.</summary>
+    public IReadOnlyList<MenuEntry> MenuFor(GameTileViewModel t, IReadOnlyList<GameTileViewModel>? selection = null)
+    {
+        var g = t.Game;
+        var list = new List<MenuEntry>();
+        if (selection is { Count: > 1 } many)
         {
-            await db.AddTagAsync(t.Select(g => g.Id), tag);
-            await RefreshAsync();
+            list.Add(new($"Favourite {many.Count} games", () => SetFavouriteAsync(many)));
+            list.Add(new("Add tag…", () => AddTagAsync(many)));
+            list.Add(MenuEntry.Separator);
+            list.Add(new("Hide", () => SetHiddenAsync(many, true)));
+            list.Add(new("Remove from launcher…", () => RemoveAsync(many)));
+            return list;
         }
+        list.Add(new(t.PlayLabel, () => PlayAsync(t)));
+        if (g.Source == SourceIds.Steam && g.Installed && SteamAccounts.Count > 1) list.Add(new("Play with another account…", () => PlayWithAnotherAsync(t)));
+        list.Add(MenuEntry.Separator);
+        list.Add(new(g.Favourite ? "Remove from favourites" : "Add to favourites", () => ToggleFavouriteAsync(t)));
+        list.Add(new("Edit details", () => { OpenDetails(t); return Task.CompletedTask; }));
+        if (g.Installed || g.IsManual) list.Add(new("Create desktop shortcut", () => { CreateShortcut(g); return Task.CompletedTask; }));
+        if (g.InstallPath is not null || g.ExePath is not null) list.Add(new("Open install folder", () => { OpenFolder(g); return Task.CompletedTask; }));
+        list.Add(MenuEntry.Separator);
+        list.Add(new(g.Hidden ? "Show again" : "Hide", () => SetHiddenAsync([t], !g.Hidden)));
+        list.Add(new("Remove from launcher…", async () => await RemoveAsync([t])));
+        if (g.Installed && !g.IsManual && g.Source != SourceIds.Folder) list.Add(new("Uninstall…", () => UninstallAsync(g)));
+        return list;
     }
+
+    // ---- adding games ----
 
     [RelayCommand]
-    async Task RemoveTagAsync(string? tag)
-    {
-        if (Details?.Game is not { } g || tag is null) return;
-        await db.RemoveTagAsync(g.Id, tag);
-        await RefreshAsync();
-    }
+    public void AddGame() => Dialog = new AddGameViewModel(this, null);
 
-    [RelayCommand]
-    async Task LocateAsync()
-    {
-        if (Details?.Game is not { IsManual: true } g) return;
-        var dlg = new OpenFileDialog { Title = $"Locate {g.Title}", Filter = "Programs (*.exe)|*.exe" };
-        if (dlg.ShowDialog() != true) return;
-        await db.SetManualExeAsync(g.Id, dlg.FileName);
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task AddGameAsync() => await AddGameFromFileAsync(null);
-
-    public async Task AddGameFromFileAsync(string? file)
-    {
-        if (await FreeGameLauncher.App.Views.AddGameWindow.ShowAsync(Application.Current.MainWindow, db, settings.Current, file, WatchFolderAsync)) await RefreshAsync();
-    }
+    public void AddGameFromFile(string file) => Dialog = new AddGameViewModel(this, file);
 
     /// <summary>Adds a game folder: its games are added now and whenever new ones appear.</summary>
-    async Task WatchFolderAsync(string folder)
+    public async Task WatchFolderAsync(string folder)
     {
         var s = settings.Current;
-        if (!s.ManualScanFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) s.ManualScanFolders.Add(folder);
+        if (!s.ScanFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) s.ScanFolders.Add(folder);
         if (s.Source(SourceIds.Folder).Enabled == false) s.Source(SourceIds.Folder).Enabled = null;
         settings.Save(); // restarts the watcher with the new folder
         await SyncAsync(SourceIds.Folder);
     }
-
-    [RelayCommand]
-    async Task OpenSettingsAsync()
-    {
-        FreeGameLauncher.App.Views.SettingsWindow.Show(Application.Current.MainWindow, App.Services);
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task MarkAllSeenAsync()
-    {
-        await db.MarkAllSeenAsync();
-        await RefreshAsync();
-    }
-
-    // ---- accounts ----
-
-    [RelayCommand]
-    async Task SwitchAccountAsync(AccountItem? item)
-    {
-        if (item?.Account is not { } a) return;
-        if (launcher.Current?.IsActive == true) { Dialogs.Error($"Already starting {launcher.Current.Game.Title}.", "Wait for it, or press Cancel."); return; }
-        Status = $"Switching Steam to {a.Name}...";
-        try
-        {
-            var s = settings.Current;
-            var options = new SwitchOptions
-            {
-                SignInTimeout = TimeSpan.FromSeconds(s.SignInWaitSeconds),
-                StartMinimised = s.StartSteamMinimised,
-                ConfirmForceClose = s.ForceCloseSteam == AskOrNever.Never ? null : new DialogPrompts().ConfirmForceCloseSteamAsync,
-            };
-            var progress = new Progress<SwitchStage>(st => Status = st == SwitchStage.FinishSignIn ? "Finish signing in to Steam." : $"Switching Steam to {a.Name}: {st}...");
-            await new SteamAccountSwitcher(sync.Steam, processes, AppPaths.Backups).SwitchAsync(a.SourceAccountId, options, progress, default);
-            await db.TouchAccountAsync(a.Source, a.SourceAccountId);
-            Status = $"Steam is signed in as {a.Name}.";
-        }
-        catch (SwitchException e) { Status = e.Message; Dialogs.Error(e.Message, e.Advice); }
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task EditAccountAsync(AccountItem? item)
-    {
-        if (item?.Account is not { } a) return;
-        if (FreeGameLauncher.App.Views.AccountWindow.Ask(Application.Current.MainWindow, a) is not { } r) return;
-        await db.SetAccountLookAsync(a.Source, a.SourceAccountId, r.Nickname, r.Colour);
-        await RefreshAsync();
-    }
-
-    [RelayCommand]
-    async Task ForgetAccountAsync(AccountItem? item)
-    {
-        if (item?.Account is not { } a) return;
-        if (!Dialogs.Confirm($"Forget {a.Name} in Free Game Launcher?\n\nThis does not sign out of Steam. The account is hidden here until you show it again in Settings.")) return;
-        await db.SetAccountForgottenAsync(a.Source, a.SourceAccountId, true);
-        await RefreshAsync();
-    }
-
-    static void Try(Action a, string what)
-    {
-        try { a(); }
-        catch (Exception e)
-        {
-            Serilog.Log.Warning(e, "{What}", what);
-            Dialogs.Error($"{what} ({e.Message})", "Try again, or check the logs in Settings > Advanced.");
-        }
-    }
 }
+
+/// <summary>Shown in place of Home and the Library while the library is empty.</summary>
+public sealed class NoGamesViewModel;

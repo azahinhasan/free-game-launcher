@@ -1,0 +1,138 @@
+<UserControl x:Class="FreeGameLauncher.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:FreeGameLauncher.App.ViewModels">
+  <UserControl.Resources>
+    <!-- Name and help text on the left of every row; faded, not hidden, when it depends on another setting -->
+    <DataTemplate x:Key="RowText" DataType="{x:Type vm:SettingRow}">
+      <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+        <TextBlock Text="{Binding Label}" Style="{StaticResource StrongText}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding Help}" Style="{StaticResource SmallMutedText}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"
+                   Visibility="{Binding Help, Converter={x:Static vm:Converters.NotNull}}" />
+      </StackPanel>
+    </DataTemplate>
+    <Style x:Key="Row" TargetType="Grid">
+      <Setter Property="MinHeight" Value="68" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsEnabled}" Value="False"><Setter Property="Opacity" Value="0.5" /><Setter Property="IsEnabled" Value="False" /></DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <DataTemplate DataType="{x:Type vm:ToggleRow}">
+      <Grid Style="{StaticResource Row}">
+        <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource RowText}" />
+        <CheckBox Grid.Column="1" Style="{StaticResource Switch}" IsChecked="{Binding Value}" AutomationProperties.Name="{Binding Label}" />
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type vm:ChoiceRow}">
+      <Grid Style="{StaticResource Row}">
+        <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource RowText}" />
+        <ComboBox Grid.Column="1" Style="{StaticResource Picker}" MinWidth="150" VerticalAlignment="Center"
+                  ItemsSource="{Binding Options}" SelectedItem="{Binding Value}" DisplayMemberPath="Label" AutomationProperties.Name="{Binding Label}" />
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type vm:ButtonRow}">
+      <Grid Style="{StaticResource Row}">
+        <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource RowText}" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button DataContext="{Binding First}" Style="{StaticResource ChoiceButton}"
+                  Command="{Binding DataContext.Press, RelativeSource={RelativeSource AncestorType=StackPanel}}" CommandParameter="{Binding}" />
+          <Button DataContext="{Binding Second}" Style="{StaticResource ChoiceButton}" Margin="12,0,0,0"
+                  Visibility="{Binding Converter={x:Static vm:Converters.NotNull}}"
+                  Command="{Binding DataContext.Press, RelativeSource={RelativeSource AncestorType=StackPanel}}" CommandParameter="{Binding}" />
+        </StackPanel>
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type vm:ListRow}">
+      <StackPanel Margin="0,12">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource RowText}" />
+          <Button Grid.Column="1" DataContext="{Binding HeaderButton}" Style="{StaticResource ChoiceButton}" VerticalAlignment="Center"
+                  Visibility="{Binding Converter={x:Static vm:Converters.NotNull}}"
+                  Command="{Binding DataContext.Press, RelativeSource={RelativeSource AncestorType=Grid}}" CommandParameter="{Binding}" />
+        </Grid>
+        <Border Style="{StaticResource InnerRow}" Margin="0,10,0,0" Visibility="{Binding Items.Count, Converter={x:Static vm:Converters.IsZero}}">
+          <TextBlock Text="{Binding Empty}" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
+        </Border>
+        <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="{x:Type vm:ListItem}">
+              <Border Style="{StaticResource InnerRow}" Margin="0,8,0,0">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <Ellipse x:Name="Dot" Width="12" Height="12" Margin="0,0,14,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource StrongText}" FontSize="14" ToolTip="{Binding Title}" />
+                    <TextBlock Text="{Binding Detail}" Style="{StaticResource SmallMutedText}" Visibility="{Binding Detail, Converter={x:Static vm:Converters.NotNull}}" />
+                  </StackPanel>
+                  <ItemsControl Grid.Column="2" ItemsSource="{Binding Buttons}" Focusable="False" VerticalAlignment="Center">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Button Style="{StaticResource RowChoiceButton}" Margin="12,0,0,0" CommandParameter="{Binding}"
+                                Command="{Binding DataContext.Press, RelativeSource={RelativeSource AncestorType=Border}}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <CheckBox Grid.Column="3" Style="{StaticResource Switch}" Margin="12,0,0,0" IsChecked="{Binding On}"
+                            AutomationProperties.Name="{Binding Title}" Visibility="{Binding HasSwitch, Converter={x:Static vm:Converters.Vis}}" />
+                </Grid>
+              </Border>
+              <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Dot}" Value="active">
+                  <Setter TargetName="Dot" Property="Visibility" Value="Visible" /><Setter TargetName="Dot" Property="Fill" Value="{DynamicResource AccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Dot}" Value="saved">
+                  <Setter TargetName="Dot" Property="Visibility" Value="Visible" /><Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SwitchBrush}" />
+                </DataTrigger>
+              </DataTemplate.Triggers>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button DataContext="{Binding FooterButton}" Style="{StaticResource ChoiceButton}" HorizontalAlignment="Left" Margin="0,12,0,0"
+                Visibility="{Binding Converter={x:Static vm:Converters.NotNull}}"
+                Command="{Binding DataContext.Press, RelativeSource={RelativeSource AncestorType=StackPanel}}" CommandParameter="{Binding}" />
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <Grid Margin="0,12,0,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="232" /><ColumnDefinition Width="16" /><ColumnDefinition /></Grid.ColumnDefinitions>
+    <!-- Section list -->
+    <ItemsControl ItemsSource="{Binding Sections}" Focusable="False" KeyboardNavigation.DirectionalNavigation="Contained">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="{x:Type vm:SettingsSection}">
+          <RadioButton Style="{StaticResource SettingsNavItem}" GroupName="SettingsSections" Content="{Binding Title}" IsChecked="{Binding IsChecked}" Margin="0,0,0,4" />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <!-- The chosen section -->
+    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="28,20,28,8">
+      <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,0,-16,0" Padding="0,0,16,0">
+        <StackPanel DataContext="{Binding Current}">
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Heading1Text}" Margin="0,4,0,16" />
+          <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+            <ItemsControl.ItemContainerStyle>
+              <Style TargetType="ContentPresenter"><Setter Property="Margin" Value="0" /></Style>
+            </ItemsControl.ItemContainerStyle>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SurfaceRaisedBrush}">
+                  <ContentPresenter Content="{Binding}" />
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</UserControl>

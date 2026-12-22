@@ -1,0 +1,453 @@
+using System.IO;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using FreeGameLauncher.App.Services;
+using FreeGameLauncher.Core;
+using FreeGameLauncher.Core.Data;
+using FreeGameLauncher.Core.Settings;
+using FreeGameLauncher.Core.Steam;
+using Microsoft.Win32;
+
+namespace FreeGameLauncher.App.ViewModels;
+
+/// <summary>
+/// Settings, made from one list of definitions (the same list as mockup/settings.js and SETTINGS_REFERENCE.md).
+/// A change applies and is saved at once.
+/// </summary>
+public sealed partial class SettingsViewModel : ObservableObject
+{
+    readonly MainViewModel shell;
+    readonly ListRow folders, removed, sources, accounts;
+    AppSettings S => shell.Settings;
+
+    public SettingsViewModel(MainViewModel shell)
+    {
+        this.shell = shell;
+        folders = new ListRow("scanFolders", "Folders to scan for other games", "Games found in these folders are added by themselves, now and when new ones appear",
+            "No folders added", headerButton: new("Add folder", Run: () => _ = AddFolderAsync()));
+        removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
+        sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
+        accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
+            footerButton: new("How to add another account", Run: () => _ = shell.InfoAsync("Add another Steam account",
+                "In Steam, choose Change Account (not Sign out) and sign in with \u201cRemember password\u201d on. The account then shows here after the next sync.")));
+        Sections = Build();
+        shell.SettingsChanged += () => { foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh(); };
+        foreach (var s in Sections) s.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SettingsSection.IsChecked) && s.IsChecked) Current = s; };
+    }
+
+    public IReadOnlyList<SettingsSection> Sections { get; }
+    [ObservableProperty] public partial SettingsSection? Current { get; set; }
+
+    partial void OnCurrentChanged(SettingsSection? value)
+    {
+        if (value is not null) value.IsChecked = true;
+        _ = ReloadListsAsync();
+    }
+
+    public void Open(string? section)
+    {
+        // Windows can turn the startup entry off too, so read the real value.
+        var real = WindowsIntegration.StartsWithWindows();
+        if (real != S.StartWithWindows) { S.StartWithWindows = real; shell.SettingsStore.SaveQuietly(); }
+        Current = Sections.FirstOrDefault(s => s.Id == section) ?? Current ?? Sections[0];
+        foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh();
+        _ = ReloadListsAsync();
+    }
+
+    void Save() => shell.SettingsStore.Save();
+
+    static IReadOnlyList<Choice> C(params (object? Value, string Label)[] list) => list.Select(x => new Choice(x.Value, x.Label)).ToList();
+
+    ToggleRow Toggle(string key, string label, Func<AppSettings, bool> get, Action<AppSettings, bool> set, string? help = null, Func<bool>? needs = null) =>
+        new(key, label, () => get(S), v => { set(S, v); Save(); }, help, needs);
+
+    ChoiceRow Pick(string key, string label, IReadOnlyList<Choice> options, Func<AppSettings, object?> get, Action<AppSettings, object?> set, string? help = null, Func<bool>? needs = null) =>
+        new(key, label, () => options, () => get(S), v => { set(S, v); Save(); }, help, needs);
+
+    List<SettingsSection> Build() =>
+    [
+        new("general", "General",
+        [
+            Toggle("startWithWindows", "Start with Windows", s => s.StartWithWindows, (s, v) => s.StartWithWindows = v),
+            Toggle("startMinimised", "Start minimised to the tray", s => s.StartMinimised, (s, v) => s.StartMinimised = v,
+                "Only used when the app starts with Windows", () => S.StartWithWindows),
+            Pick("closeButton", "Close button", C((CloseButtonAction.Exit, "Exit the app"), (CloseButtonAction.Tray, "Minimise to the tray")),
+                s => s.CloseButton, (s, v) => s.CloseButton = (CloseButtonAction)v!),
+            Pick("onGameStart", "When a game starts", C((GameStartAction.StayOpen, "Stay open"), (GameStartAction.Minimise, "Minimise"), (GameStartAction.Tray, "Hide in the tray")),
+                s => s.OnGameStart, (s, v) => s.OnGameStart = (GameStartAction)v!),
+            Toggle("restoreAfterGame", "Show the app again when the game ends", s => s.RestoreAfterGame, (s, v) => s.RestoreAfterGame = v),
+            new ChoiceRow("globalShortcut", "Keyboard shortcut to open the app", ShortcutOptions, () => S.GlobalShortcut, v => _ = SetShortcutAsync(v as string),
+                "Works from anywhere in Windows"),
+        ]),
+        new("library", "Library and sync",
+        [
+            Toggle("syncOnStart", "Sync when the app starts", s => s.SyncOnStart, (s, v) => s.SyncOnStart = v),
+            Toggle("watchInstalls", "Watch for installs and uninstalls", s => s.WatchInstalls, (s, v) => s.WatchInstalls = v,
+                "Updates the library when a launcher adds or removes a game"),
+            Pick("syncEvery", "Also sync every", C((0, "Off"), (15, "15 minutes"), (30, "30 minutes"), (60, "60 minutes")), s => s.SyncEvery, (s, v) => s.SyncEvery = (int)v!),
+            Toggle("showNotInstalled", "Show games that are not installed", s => s.ShowNotInstalled, (s, v) => s.ShowNotInstalled = v,
+                "Shows games that were installed before"),
+            folders,
+            removed,
+        ]),
+        new("sources", "Launchers", [sources]),
+        new("accounts", "Accounts and launching",
+        [
+            accounts,
+            Toggle("askBeforeSwitch", "Ask before switching account", s => s.AskBeforeSwitch, (s, v) => s.AskBeforeSwitch = v),
+            Pick("gameAlreadyRunning", "If a game is already running", C((AskOrBlock.Ask, "Ask"), (AskOrBlock.Block, "Block")),
+                s => s.GameAlreadyRunning, (s, v) => s.GameAlreadyRunning = (AskOrBlock)v!, "The app never closes a game by itself"),
+            Pick("forceCloseSteam", "If Steam will not close", C((AskOrNever.Ask, "Ask to force it"), (AskOrNever.Never, "Never force it")),
+                s => s.ForceCloseSteam, (s, v) => s.ForceCloseSteam = (AskOrNever)v!),
+            Toggle("steamMinimised", "Keep Steam in the tray after a switch", s => s.SteamMinimised, (s, v) => s.SteamMinimised = v),
+            Pick("signInWait", "Wait for Steam to sign in", C((60, "60 seconds"), (90, "90 seconds"), (180, "3 minutes")), s => s.SignInWait, (s, v) => s.SignInWait = (int)v!),
+            new ChoiceRow("returnToAccount", "After playing, switch back to", ReturnOptions, () => S.ReturnToAccount, v => { S.ReturnToAccount = v as string ?? AppSettings.NoReturn; Save(); },
+                "Restarts Steam once more after the game ends"),
+            new ButtonRow("testSwitching", "Test account switching", "Switches to another account and back, without starting a game",
+                new("Run test", Run: () => _ = TestSwitchAsync()), needs: () => shell.SteamAccounts.Count > 1),
+        ]),
+        new("playtime", "Playtime",
+        [
+            Toggle("trackPlaytime", "Track playtime", s => s.TrackPlaytime, (s, v) => s.TrackPlaytime = v, "Saved only on this PC"),
+            Pick("ignoreShort", "Ignore sessions shorter than", C((0, "Do not ignore"), (1, "1 minute"), (5, "5 minutes")),
+                s => s.IgnoreShort, (s, v) => s.IgnoreShort = (int)v!, "Affects new sessions only", () => S.TrackPlaytime),
+            new ButtonRow("clearPlaytime", "Clear playtime history", "A backup of the library is made first",
+                new("Clear…", Kind: ButtonKind.Danger, Run: () => _ = ClearPlaytimeAsync())),
+        ]),
+        new("appearance", "Appearance",
+        [
+            Pick("theme", "Theme", C((ThemeChoice.Dark, "Dark"), (ThemeChoice.Light, "Light"), (ThemeChoice.System, "Same as Windows")), s => s.Theme, (s, v) => s.Theme = (ThemeChoice)v!),
+            Pick("openOn", "Open the app on", C((StartPage.Home, "Home"), (StartPage.Library, "Library")), s => s.OpenOn, (s, v) => s.OpenOn = (StartPage)v!),
+            Pick("homeHero", "Large game on Home", C((HomeHero.LastPlayed, "Last played"), (HomeHero.RandomFavourite, "A random favourite")),
+                s => s.HomeHero, (s, v) => s.HomeHero = (HomeHero)v!),
+            Toggle("homePlaytime", "Show weekly playtime on Home", s => s.HomePlaytime, (s, v) => s.HomePlaytime = v, needs: () => S.TrackPlaytime),
+            Pick("coverSize", "Cover size in the Library", C((CoverSize.Small, "Small"), (CoverSize.Medium, "Medium"), (CoverSize.Large, "Large")),
+                s => s.CoverSize, (s, v) => s.CoverSize = (CoverSize)v!),
+            Toggle("showTitles", "Show titles on covers", s => s.ShowTitles, (s, v) => s.ShowTitles = v, "When off, titles show on mouse over and focus"),
+            Pick("reduceMotion", "Reduce motion", C((MotionChoice.System, "Same as Windows"), (MotionChoice.On, "On"), (MotionChoice.Off, "Off")),
+                s => s.ReduceMotion, (s, v) => s.ReduceMotion = (MotionChoice)v!),
+        ]),
+        new("data", "Data and privacy",
+        [
+            Toggle("downloadCovers", "Download cover images", s => s.DownloadCovers, (s, v) => s.DownloadCovers = v,
+                "Sends only the game's name or ID to Steam's store. When off, only pictures already on this PC are used"),
+            Pick("autoBackup", "Back up the library", C((BackupEvery.Off, "Off"), (BackupEvery.Day, "Every day"), (BackupEvery.Week, "Every week")),
+                s => s.AutoBackup, (s, v) => s.AutoBackup = (BackupEvery)v!, $"Keeps the last {AppSettings.BackupsToKeep} backups"),
+            new ButtonRow("backupNow", "Back up or restore", null, new("Back up now", Run: () => _ = BackupNowAsync()), new("Restore…", Run: () => _ = RestoreAsync())),
+            new ButtonRow("exportImport", "Move the library to another PC", "Saved as a JSON file, without Steam IDs or login names",
+                new("Export…", Run: () => _ = ExportAsync()), new("Import…", Run: () => _ = ImportAsync())),
+            new ButtonRow("dataFolder", "App data folder", AppPaths.DataDir,
+                new("Open folder", Run: () => WindowsIntegration.OpenFolder(AppPaths.DataDir)), new("Clear cover cache", Run: () => _ = ClearCoversAsync())),
+        ]),
+        new("advanced", "Advanced",
+        [
+            Toggle("detailedLogs", "Detailed logs", s => s.DetailedLogs, (s, v) => { s.DetailedLogs = v; s.DetailedLogsSince = v ? DateTime.UtcNow : null; },
+                "Turns off by itself after 7 days"),
+            new ButtonRow("logs", "Logs", "The report leaves out login names, Steam IDs and your Windows name",
+                new("Open logs", Run: () => { Directory.CreateDirectory(AppPaths.Logs); WindowsIntegration.OpenFolder(AppPaths.Logs); }),
+                new("Copy report", Run: () => _ = CopyReportAsync())),
+            new ButtonRow("resetSettings", "Reset all settings", "Your games and playtime are kept",
+                new("Reset…", Kind: ButtonKind.Danger, Run: () => _ = ResetAsync())),
+        ]),
+    ];
+
+    // ---- choices that depend on the PC ----
+
+    const string ChooseKeys = "choose";
+
+    IReadOnlyList<Choice> ShortcutOptions()
+    {
+        var list = new List<Choice> { new(null, "Off"), new("Ctrl+Alt+G", "Ctrl + Alt + G") };
+        if (S.GlobalShortcut is { } k && k != "Ctrl+Alt+G") list.Add(new(k, k.Replace("+", " + ")));
+        list.Add(new(ChooseKeys, "Choose keys…"));
+        return list;
+    }
+
+    async Task SetShortcutAsync(string? value)
+    {
+        if (value == ChooseKeys)
+        {
+            value = await shell.AskAsync(new DialogViewModel
+            {
+                Title = "Choose keys", Text = "Press the keys you want, for example Ctrl + Alt + G. Use Ctrl, Alt, Shift or Win with another key.",
+                InputLabel = "Keys", CapturesKeys = true,
+                Buttons = [new("Cancel"), new("Use these keys", DialogViewModel.InputResult, ButtonKind.Primary)],
+            }) as string;
+            if (string.IsNullOrWhiteSpace(value) || !HotkeyService.TryParse(value, out _)) { RefreshRows(); return; }
+        }
+        S.GlobalShortcut = value;
+        Save();
+    }
+
+    IReadOnlyList<Choice> ReturnOptions() =>
+    [
+        new(AppSettings.NoReturn, "Do not switch back"), new(AppSettings.ReturnToPrevious, "The previous account"),
+        .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, a.Name)),
+    ];
+
+    void RefreshRows() { foreach (var r in Current?.Rows ?? []) r.Refresh(); }
+
+    // ---- lists ----
+
+    async Task ReloadListsAsync()
+    {
+        switch (Current?.Id)
+        {
+            case "library":
+                folders.Items.Clear();
+                foreach (var f in S.ScanFolders.ToList())
+                    folders.Items.Add(new ListItem
+                    {
+                        Title = f, Detail = Directory.Exists(f) ? null : "Not found. The drive may not be connected",
+                        Buttons = [new("Remove", Run: () => { S.ScanFolders.Remove(f); Save(); _ = ReloadListsAsync(); })],
+                    });
+                removed.Items.Clear();
+                foreach (var r in await shell.Db.GetRemovedAsync())
+                    removed.Items.Add(new ListItem
+                    {
+                        Title = r.Title, Detail = $"{SourceIds.DisplayName(r.Source)} \u00B7 removed {GameTileViewModel.Ago(r.RemovedAt)}",
+                        Buttons = [new("Restore", Run: () => _ = RestoreGameAsync(r))],
+                    });
+                break;
+            case "sources":
+                await ReloadSourcesAsync();
+                break;
+            case "accounts":
+                await ReloadAccountsAsync();
+                break;
+        }
+    }
+
+    async Task AddFolderAsync()
+    {
+        var d = new OpenFolderDialog { Title = "Choose a folder with games" };
+        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+        await shell.WatchFolderAsync(d.FolderName);
+        await ReloadListsAsync();
+    }
+
+    async Task RestoreGameAsync(RemovedGame r)
+    {
+        await shell.Db.RestoreAsync(r.GameId);
+        await shell.RefreshAsync();
+        shell.Toast.Show($"{r.Title} is back in the library");
+        await ReloadListsAsync();
+    }
+
+    async Task ReloadSourcesAsync()
+    {
+        var list = new List<ListItem>();
+        foreach (var src in shell.Sync.AllSources())
+        {
+            var st = await src.DetectAsync(default);
+            var id = src.Id;
+            var cfg = S.Source(id);
+            var n = shell.Listed.Count(t => t.Game.Source == id);
+            var where = id == SourceIds.Folder ? $"{S.ScanFolders.Count} {(S.ScanFolders.Count == 1 ? "folder" : "folders")}"
+                : !st.Installed ? "Not found on this PC" : cfg.Path is { Length: > 0 } p ? p : st.InstallPath ?? "Found automatically";
+            var synced = cfg.LastSyncAt is { } at ? $"synced {Ago(at)}" : "not synced yet";
+            var buttons = new List<DialogButton> { new("Sync", Run: () => _ = SyncSourceAsync(id)) };
+            if (id is SourceIds.Steam or SourceIds.Epic) buttons.Add(new("Change folder", Run: () => _ = ChangeSourceFolderAsync(id)));
+            list.Add(new ListItem
+            {
+                Title = SourceIds.DisplayName(id),
+                Detail = $"{where} \u00B7 {n} {(n == 1 ? "game" : "games")} \u00B7 {synced}",
+                Buttons = buttons,
+                GetOn = () => S.Source(id).Enabled ?? st.Installed,
+                // On: automatic if found (so it keeps working), else forced on. Off: always remembered.
+                SetOn = v => { S.Source(id).Enabled = v ? (st.Installed ? null : true) : false; Save(); _ = shell.RefreshAsync(); },
+            });
+        }
+        sources.Items.Clear();
+        foreach (var i in list) sources.Items.Add(i);
+    }
+
+    static string Ago(DateTime utc)
+    {
+        var d = DateTime.UtcNow - utc;
+        return d.TotalMinutes < 1 ? "just now" : d.TotalHours < 1 ? $"{(int)d.TotalMinutes} min ago" : d.TotalDays < 1 ? $"{(int)d.TotalHours} h ago" : GameTileViewModel.Ago(utc);
+    }
+
+    async Task SyncSourceAsync(string id)
+    {
+        if (!shell.SourceEnabled(id)) { shell.Toast.Show($"{SourceIds.DisplayName(id)} is off. Turn it on first."); return; }
+        await shell.SyncAsync(id, announce: true);
+        await ReloadSourcesAsync();
+    }
+
+    async Task ChangeSourceFolderAsync(string id)
+    {
+        var d = new OpenFolderDialog { Title = id == SourceIds.Steam ? "Choose the Steam folder" : "Choose the Epic Games manifests folder" };
+        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+        S.Source(id).Path = d.FolderName;
+        Save();
+        await shell.SyncAsync(id);
+        await ReloadSourcesAsync();
+    }
+
+    async Task ReloadAccountsAsync()
+    {
+        var all = (await shell.Db.GetAccountsAsync(true)).Where(a => a.Source == SourceIds.Steam).ToList();
+        var active = shell.Sync.Steam.ActiveAccountId;
+        accounts.Items.Clear();
+        foreach (var a in all)
+        {
+            var isActive = SteamInstall.ToAccountId(a.SourceAccountId) == active;
+            var used = a.LastUsed is { } t ? $" \u00B7 last used {GameTileViewModel.Ago(t)}" : "";
+            var buttons = new List<DialogButton>();
+            if (a.Forgotten) buttons.Add(new("Show again", Run: () => _ = SetForgottenAsync(a, false)));
+            else
+            {
+                if (!isActive) buttons.Add(new("Switch", Run: () => _ = SwitchAsync(a)));
+                buttons.Add(new("Rename", Run: () => _ = RenameAsync(a)));
+                buttons.Add(new("Forget", Kind: ButtonKind.Danger, Run: () => _ = ForgetAsync(a)));
+            }
+            accounts.Items.Add(new ListItem
+            {
+                Title = a.Name, Dot = a.Forgotten ? null : isActive ? "active" : "saved",
+                Detail = a.Forgotten ? "Forgotten in this app" : (isActive ? "Signed in now" : "Saved login") + used,
+                Buttons = buttons,
+            });
+        }
+    }
+
+    async Task SwitchAsync(Account a)
+    {
+        await shell.SwitchSteamAccountAsync(a);
+        await ReloadAccountsAsync();
+    }
+
+    public static async Task<bool> RenameAccountAsync(MainViewModel shell, Account a)
+    {
+        var d = new DialogViewModel
+        {
+            Title = $"Rename {a.Name}", Text = "Only this app uses the name. Leave it empty to use the Steam name.",
+            InputLabel = "Name", Input = a.Nickname ?? "",
+            Buttons = [new("Cancel"), new("Save", DialogViewModel.InputResult, ButtonKind.Primary)],
+        };
+        if (await shell.AskAsync(d) is not string name) return false;
+        await shell.Db.SetAccountLookAsync(a.Source, a.SourceAccountId, string.IsNullOrWhiteSpace(name) ? null : name.Trim(), a.Colour);
+        await shell.RefreshAsync();
+        return true;
+    }
+
+    async Task RenameAsync(Account a)
+    {
+        if (await RenameAccountAsync(shell, a)) await ReloadAccountsAsync();
+    }
+
+    async Task ForgetAsync(Account a)
+    {
+        if (!await shell.ConfirmAsync($"Forget {a.Name}?", "It is removed from this app only. This does not sign out of Steam.", "Forget",
+                "You can show it again here.", ButtonKind.Danger)) return;
+        await SetForgottenAsync(a, true);
+    }
+
+    async Task SetForgottenAsync(Account a, bool forgotten)
+    {
+        await shell.Db.SetAccountForgottenAsync(a.Source, a.SourceAccountId, forgotten);
+        await shell.RefreshAsync();
+        await ReloadAccountsAsync();
+    }
+
+    /// <summary>Switches to another account and back, showing each step in the launch panel.</summary>
+    async Task TestSwitchAsync()
+    {
+        var steam = shell.Sync.Steam;
+        if (!steam.IsInstalled) { await shell.InfoAsync("Steam was not found", "Install Steam, or choose its folder under Launchers."); return; }
+        var current = shell.SteamAccounts.FirstOrDefault(a => SteamInstall.ToAccountId(a.SourceAccountId) == steam.ActiveAccountId);
+        var others = shell.SteamAccounts.Where(a => a != current).ToList();
+        if (others.Count == 0) { await shell.InfoAsync("Only one account", "Add a second Steam account first."); return; }
+        var target = others.Count == 1 ? others[0] : null;
+        if (target is null)
+        {
+            var id = await shell.ChooseAccountAsync("Test with which account?", "Steam switches to it, then back.", others);
+            target = others.FirstOrDefault(a => a.SourceAccountId == id);
+            if (target is null) return;
+        }
+        if (!await shell.ConfirmAsync("Test account switching?", $"Steam closes and starts again twice: once for {target.Name}, then back to {current?.Name ?? "the current account"}.", "Run test")) return;
+        if (!await shell.SwitchSteamAccountAsync(target, quiet: true)) return;
+        if (current is not null && !await shell.SwitchSteamAccountAsync(current, quiet: true)) return;
+        shell.Toast.Show(current is null ? "Switching works" : "Switching works, both ways");
+    }
+
+    // ---- data ----
+
+    async Task ClearPlaytimeAsync()
+    {
+        if (!await shell.ConfirmAsync("Clear playtime history?", "Every session is deleted. A backup of the library is made first.", "Clear", kind: ButtonKind.Danger)) return;
+        await Task.Run(() => LibraryTransfer.BackupNow(shell.Db, AppPaths.Backups, AppSettings.BackupsToKeep));
+        await shell.Db.ClearPlaytimeAsync();
+        await shell.RefreshAsync();
+        shell.Toast.Show("Playtime history cleared");
+    }
+
+    async Task BackupNowAsync()
+    {
+        try
+        {
+            await Task.Run(() => LibraryTransfer.BackupNow(shell.Db, AppPaths.Backups, AppSettings.BackupsToKeep));
+            S.LastBackupAt = DateTime.UtcNow;
+            shell.SettingsStore.SaveQuietly();
+            shell.Toast.Show("Library backed up");
+        }
+        catch (Exception e) { Serilog.Log.Warning(e, "Backup failed"); shell.Toast.Show("The backup could not be made. The library was not changed."); }
+    }
+
+    async Task RestoreAsync()
+    {
+        var d = new OpenFileDialog { InitialDirectory = AppPaths.Backups, Filter = "Library backups (library-*.db)|library-*.db" };
+        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+        if (!await shell.ConfirmAsync("Restore this backup?", $"The library is replaced with {Path.GetFileName(d.FileName)}. The current library is backed up first.", "Restore")) return;
+        try
+        {
+            await Task.Run(() => LibraryTransfer.BackupNow(shell.Db, AppPaths.Backups, AppSettings.BackupsToKeep + 1));
+            shell.Db.RestoreFrom(d.FileName);
+            await shell.RefreshAsync();
+            shell.Toast.Show("Library restored");
+        }
+        catch (Exception e) { Serilog.Log.Warning(e, "Restore failed"); shell.Toast.Show("The backup could not be restored. The library was not changed."); }
+    }
+
+    async Task ExportAsync()
+    {
+        var d = new SaveFileDialog { FileName = $"free-game-launcher-{DateTime.Now:yyyy-MM-dd}.json", Filter = "JSON (*.json)|*.json" };
+        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+        try { await LibraryTransfer.ExportAsync(shell.Db, d.FileName); shell.Toast.Show("Library exported"); }
+        catch (Exception e) { Serilog.Log.Warning(e, "Export failed"); shell.Toast.Show("The library could not be exported."); }
+    }
+
+    async Task ImportAsync()
+    {
+        var d = new OpenFileDialog { Filter = "JSON (*.json)|*.json" };
+        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+        try
+        {
+            var (applied, skipped) = await LibraryTransfer.ImportAsync(shell.Db, d.FileName);
+            await shell.RefreshAsync();
+            shell.Toast.Show($"Imported {applied} games" + (skipped > 0 ? $". {skipped} are not installed here yet" : ""));
+        }
+        catch (Exception e) { Serilog.Log.Warning(e, "Import failed"); shell.Toast.Show("That file could not be imported. Choose a file made with Export."); }
+    }
+
+    async Task ClearCoversAsync()
+    {
+        try { await Task.Run(shell.Covers.ClearCache); shell.Toast.Show("Cover cache cleared. Pictures you chose are kept"); }
+        catch (Exception e) { Serilog.Log.Warning(e, "Clear covers failed"); shell.Toast.Show("The cover cache could not be cleared."); }
+    }
+
+    async Task CopyReportAsync()
+    {
+        var report = await Diagnostics.BuildReportAsync(shell.Db, S, shell.Sync.AllSources(), AppPaths.Logs);
+        Clipboard.SetText(report);
+        shell.Toast.Show("The report is on the clipboard");
+    }
+
+    async Task ResetAsync()
+    {
+        if (!await shell.ConfirmAsync("Reset all settings?", "Every setting goes back to its default.", "Reset", "Your games and playtime are kept.", ButtonKind.Danger)) return;
+        shell.SettingsStore.Replace(new AppSettings { FirstRunDone = true, Window = S.Window });
+        foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh();
+        shell.Toast.Show("Settings reset");
+    }
+}

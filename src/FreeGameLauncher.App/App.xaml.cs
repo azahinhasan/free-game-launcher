@@ -1,14 +1,15 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using FreeGameLauncher.App.Services;
+using FreeGameLauncher.App.Shell;
 using FreeGameLauncher.App.ViewModels;
-using FreeGameLauncher.App.Views;
 using FreeGameLauncher.Core;
 using FreeGameLauncher.Core.Data;
 using FreeGameLauncher.Core.Launching;
 using FreeGameLauncher.Core.Platform;
 using FreeGameLauncher.Core.Settings;
+using FreeGameLauncher.Core.Steam;
 using FreeGameLauncher.Core.Sync;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,6 +32,9 @@ public partial class App : Application
     DispatcherTimer? timer;
     MainWindow? window;
     bool exiting;
+    /// <summary>The app minimised or hid itself for this game, so it may show itself again when the game ends.</summary>
+    long? hiddenForGame;
+    string? registeredShortcut;
 
     SettingsService Settings => Services.GetRequiredService<SettingsService>();
     MainViewModel Vm => Services.GetRequiredService<MainViewModel>();
@@ -48,7 +52,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, ex) =>
         {
             Log.Error(ex.Exception, "Unhandled error");
-            Dialogs.Error($"Something went wrong: {ex.Exception.Message}", "Details are in the log (Settings > Advanced > Open logs).");
+            Vm.Toast.Show("Something went wrong. Details are in the log (Settings, Advanced, Open logs).");
             ex.Handled = true;
         };
 
@@ -61,8 +65,17 @@ public partial class App : Application
             return;
         }
         Services = host.Services;
-        ApplyTheme();
-        LogLevel.MinimumLevel = Settings.Current.DetailedLogging ? LogEventLevel.Debug : LogEventLevel.Information;
+        var s = Settings.Current;
+        // Detailed logs turn off by themselves after 7 days.
+        if (s.DetailedLogs && s.DetailedLogsSince is { } since && DateTime.UtcNow - since > TimeSpan.FromDays(7))
+        {
+            s.DetailedLogs = false;
+            s.DetailedLogsSince = null;
+            Settings.SaveQuietly();
+        }
+        ThemeService.Apply(s.Theme);
+        ThemeService.WindowsThemeChanged += () => ThemeService.Apply(Settings.Current.Theme);
+        LogLevel.MinimumLevel = s.DetailedLogs ? LogEventLevel.Debug : LogEventLevel.Information;
         Log.Information("Started {Version}", typeof(App).Assembly.GetName().Version);
 
         var db = Services.GetRequiredService<LibraryDb>();
@@ -71,32 +84,30 @@ public partial class App : Application
         window = new MainWindow(Vm);
         MainWindow = window;
         window.Closing += Window_Closing;
-        window.StateChanged += (_, _) => { if (window.WindowState == WindowState.Minimized && Settings.Current.CloseButton == CloseButtonAction.MinimiseToTray) window.Hide(); };
         window.SourceInitialized += (_, _) =>
         {
             hotkey = new HotkeyService(ShowWindow);
             hotkey.Attach(new System.Windows.Interop.WindowInteropHelper(window).Handle);
             ApplyHotkey();
         };
-        tray = new TrayIcon(ShowWindow, () => _ = Vm.SyncNowAsync(), ExitApp);
+        tray = new TrayIcon(ShowWindow, TrayItems, () => _ = Vm.SyncNowAsync(), ExitApp);
         watcher = new InstallWatcher(source => Dispatcher.InvokeAsync(() => Vm.SyncAsync(source)));
         Services.GetRequiredService<GameLauncher>().StatusChanged += OnLaunchStatus;
         Settings.Changed += ApplySettings;
         single.Listen(args => Dispatcher.InvokeAsync(() => HandleArgs(args, fromSecondCopy: true)));
 
-        if (!Settings.Current.StartMinimisedToTray) window.Show();
+        // Show the saved library first; sync runs in the background after.
+        await Vm.RefreshAsync();
+        var firstRun = !s.FirstRunDone;
+        if (firstRun) Vm.StartSetup();
+        else Vm.Navigate(s.OpenOn == StartPage.Library ? Tab.Library : Tab.Home);
+
+        // "Start minimised" only applies when Windows started the app (it passes --tray).
+        var startHidden = !firstRun && s.StartWithWindows && s.StartMinimised && e.Args.Contains(WindowsIntegration.StartupArg);
+        if (!startHidden) window.Show();
         ApplySettings();
 
-        await Vm.RefreshAsync();
-        if (!Settings.Current.FirstRunDone)
-        {
-            ShowWindow(); // first run always shows the window
-            FirstRunWindow.Show(window, Services);
-            Settings.Current.FirstRunDone = true;
-            Settings.Save();
-            await Vm.RefreshAsync();
-        }
-        else if (Settings.Current.SyncOnStartup) await Vm.SyncNowAsync();
+        if (!firstRun && s.SyncOnStart) _ = Vm.SyncAsync(null);
         await BackupIfDueAsync();
         HandleArgs(e.Args, fromSecondCopy: false);
     }
@@ -114,61 +125,68 @@ public partial class App : Application
         b.Services.AddSingleton(sp => new GameLauncher(
             sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IProcesses>(), sp.GetRequiredService<IRegistry>(),
             () => sp.GetRequiredService<SettingsService>().Current, () => sp.GetRequiredService<SyncEngine>().Steam,
-            new DialogPrompts(), AppPaths.Backups));
+            new DialogPrompts(() => sp.GetRequiredService<MainViewModel>()), AppPaths.Backups));
         b.Services.AddSingleton<MainViewModel>();
         var h = b.Build();
         h.Services.GetRequiredService<LibraryDb>(); // open and migrate now, so a broken database fails startup clearly
         return h;
     }
 
-    /// <summary>Applies every setting that affects running services. Called at startup and after each save.</summary>
+    /// <summary>Applies every setting that affects running services. Called at startup and after each change.</summary>
     void ApplySettings()
     {
         var s = Settings.Current;
-        ApplyTheme();
-        LogLevel.MinimumLevel = s.DetailedLogging ? LogEventLevel.Debug : LogEventLevel.Information;
-        try { WindowsIntegration.SetStartWithWindows(s.StartWithWindows); }
+        ThemeService.Apply(s.Theme);
+        LogLevel.MinimumLevel = s.DetailedLogs ? LogEventLevel.Debug : LogEventLevel.Information;
+        try
+        {
+            if (WindowsIntegration.StartsWithWindows() != s.StartWithWindows) WindowsIntegration.SetStartWithWindows(s.StartWithWindows);
+        }
         catch (Exception e) { Log.Warning(e, "Could not update start with Windows"); }
         ApplyHotkey();
 
-        if (s.WatchForInstalls) watcher?.Start(Services.GetRequiredService<SyncEngine>().Steam, s.Source(SourceIds.Epic).CustomPath, s.ManualScanFolders);
+        if (s.WatchInstalls) watcher?.Start(Services.GetRequiredService<SyncEngine>().Steam, s.SourcePath(SourceIds.Epic), s.ScanFolders);
         else watcher?.Stop();
 
         timer?.Stop();
-        if (s.SyncEveryMinutes > 0)
+        timer = null;
+        if (s.SyncEvery > 0)
         {
-            timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(s.SyncEveryMinutes) };
-            timer.Tick += async (_, _) => await Vm.SyncNowAsync();
+            timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(s.SyncEvery) };
+            timer.Tick += async (_, _) =>
+            {
+                // Skip while a game is running or an account is switching.
+                if (Services.GetRequiredService<GameLauncher>().Current?.IsActive == true) return;
+                await Vm.SyncAsync(null);
+            };
             timer.Start();
         }
     }
 
+    /// <summary>If another app has those keys, say so and stay off.</summary>
     void ApplyHotkey()
     {
         if (hotkey is null) return;
-        var text = Settings.Current.GlobalShortcut;
-        if (!hotkey.Set(text) && !string.IsNullOrWhiteSpace(text))
-            Vm.Status = $"The shortcut {text} could not be registered. Another app may use it; choose another in Settings.";
+        var keys = Settings.Current.GlobalShortcut;
+        if (keys == registeredShortcut) return;
+        if (hotkey.Set(keys)) { registeredShortcut = keys; return; }
+        registeredShortcut = null;
+        hotkey.Set(null);
+        Settings.Current.GlobalShortcut = null;
+        Settings.Save();
+        Vm.Toast.Show($"{keys} is already used by another app, so the shortcut stays off. Choose other keys in Settings.");
     }
-
-#pragma warning disable WPF0001 // ThemeMode is the built-in way to follow the Windows light/dark setting
-    void ApplyTheme() => ThemeMode = Settings.Current.Theme switch
-    {
-        ThemeChoice.Light => ThemeMode.Light,
-        ThemeChoice.Dark => ThemeMode.Dark,
-        _ => ThemeMode.System,
-    };
-#pragma warning restore WPF0001
 
     async Task BackupIfDueAsync()
     {
         var s = Settings.Current;
-        if (s.BackupEveryDays <= 0 || s.LastBackupAt is { } last && DateTime.UtcNow - last < TimeSpan.FromDays(s.BackupEveryDays)) return;
+        var every = s.AutoBackup switch { BackupEvery.Day => TimeSpan.FromDays(1), BackupEvery.Week => TimeSpan.FromDays(7), _ => (TimeSpan?)null };
+        if (every is null || s.LastBackupAt is { } last && DateTime.UtcNow - last < every) return;
         try
         {
-            await Task.Run(() => LibraryTransfer.BackupNow(Services.GetRequiredService<LibraryDb>(), AppPaths.Backups, s.BackupsToKeep));
+            await Task.Run(() => LibraryTransfer.BackupNow(Services.GetRequiredService<LibraryDb>(), AppPaths.Backups, AppSettings.BackupsToKeep));
             s.LastBackupAt = DateTime.UtcNow;
-            Settings.Save();
+            Settings.SaveQuietly();
         }
         catch (Exception e) { Log.Warning(e, "Automatic backup failed"); }
     }
@@ -184,24 +202,41 @@ public partial class App : Application
         if (fromSecondCopy) ShowWindow();
     }
 
+    /// <summary>Acts when the game's process is seen, not when Play is clicked.</summary>
     void OnLaunchStatus(LaunchStatus s)
     {
         if (window is null) return;
         Dispatcher.Invoke(() =>
         {
-            if (s.State == LaunchState.Running)
+            var visible = window.IsVisible && window.WindowState != WindowState.Minimized;
+            if (s.State == LaunchState.Running && visible)
             {
-                switch (Settings.Current.WhenGameStarts)
+                switch (Settings.Current.OnGameStart)
                 {
-                    case GameStartAction.Minimise: window.WindowState = WindowState.Minimized; break;
-                    case GameStartAction.CloseToTray: window.Hide(); break;
+                    case GameStartAction.Minimise: window.WindowState = WindowState.Minimized; hiddenForGame = s.Game.Id; break;
+                    case GameStartAction.Tray: window.Hide(); hiddenForGame = s.Game.Id; break;
                 }
             }
-            else if (s.State == LaunchState.Finished && Settings.Current.RestoreWhenGameEnds && (!window.IsVisible || window.WindowState == WindowState.Minimized))
-                ShowWindow();
-            else if (s.State == LaunchState.Failed && (!window.IsVisible || window.WindowState == WindowState.Minimized))
+            else if (s.State is LaunchState.Finished or LaunchState.Failed or LaunchState.Cancelled && hiddenForGame == s.Game.Id)
+            {
+                hiddenForGame = null;
+                if (Settings.Current.RestoreAfterGame || s.State == LaunchState.Failed) ShowWindow();
+            }
+            else if (s.State == LaunchState.Failed && !visible)
                 tray?.Notify($"{s.Message} {s.Advice}");
         });
+    }
+
+    TrayItems TrayItems()
+    {
+        var vm = Vm;
+        var recent = vm.Listed.Where(t => t.Game.LastPlayed is not null && !t.Game.Hidden && t.Game.Installed)
+            .OrderByDescending(t => t.Game.LastPlayed).Take(5)
+            .Select(t => (t.Title, (Action)(() => Dispatcher.InvokeAsync(() => vm.PlayAsync(t))))).ToList();
+        var active = vm.ActiveSteamAccount;
+        var accounts = vm.SteamAccounts
+            .Select(a => (a.Name, SteamInstall.ToAccountId(a.SourceAccountId) == active, (Action)(() => Dispatcher.InvokeAsync(() => vm.SwitchSteamAccountAsync(a))))).ToList();
+        return new TrayItems(recent, accounts);
     }
 
     void ShowWindow()
@@ -215,14 +250,22 @@ public partial class App : Application
     void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (exiting) return;
-        if (Settings.Current.CloseButton == CloseButtonAction.MinimiseToTray)
+        if (Settings.Current.CloseButton == CloseButtonAction.Tray)
         {
             e.Cancel = true;
             window!.Hide();
+            // The first time the window goes to the tray, explain it once.
+            if (!Settings.Current.TrayNoticeShown)
+            {
+                tray?.Notify("Free Game Launcher is still running here. Right-click the icon to exit.");
+                Settings.Current.TrayNoticeShown = true;
+                Settings.SaveQuietly();
+            }
             return;
         }
-        e.Cancel = true;
-        ExitApp();
+        // The window is already closing; Close() here would throw, so let it close and shut down after.
+        exiting = true;
+        Dispatcher.BeginInvoke(() => Shutdown());
     }
 
     void ExitApp()

@@ -7,12 +7,20 @@
     <!-- WinForms only for NotifyIcon (tray); see plan section 3 -->
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Avoid WPF/WinForms name clashes (Application, MessageBox...) -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Space Grotesk (SIL Open Font License, see Fonts/OFL.txt) and the app icons, built into the exe -->
+    <Resource Include="Fonts\*.ttf" />
+    <Resource Include="Assets\*.ico;Assets\*.png" />
+    <None Include="Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

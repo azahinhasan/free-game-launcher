@@ -1,26 +1,28 @@
 using System.Windows;
+using FreeGameLauncher.App.ViewModels;
 using FreeGameLauncher.Core.Data;
 using FreeGameLauncher.Core.Launching;
 
 namespace FreeGameLauncher.App.Services;
 
-/// <summary>Launcher questions answered with dialogs on the UI thread.</summary>
-public sealed class DialogPrompts : ILaunchPrompts
+/// <summary>Launcher questions, asked inside the main window: account choice as a dialog, Steam questions in the launch panel.</summary>
+public sealed class DialogPrompts(Func<MainViewModel> shell) : ILaunchPrompts
 {
-    static Task<T> OnUi<T>(Func<T> f) => Application.Current.Dispatcher.InvokeAsync(f).Task;
+    static Task<T> OnUi<T>(Func<Task<T>> f) => Application.Current.Dispatcher.InvokeAsync(f).Task.Unwrap();
 
     public Task<string?> ChooseAccountAsync(Game game, IReadOnlyList<Account> accounts) =>
-        OnUi(() => Views.ChooseAccountWindow.Ask(Application.Current.MainWindow,
-            $"Which Steam account owns {game.Title}? Your answer is saved for next time.", accounts));
+        OnUi(() => shell().ChooseAccountAsync($"Which account owns {game.Title}?",
+            "Your choice is saved for next time. You can change it in the game's details.", accounts));
 
     public Task<bool> ConfirmSwitchAsync(Game game, Account target) =>
-        OnUi(() => Dialogs.Confirm($"Switch Steam to {target.Name} to play {game.Title}?\n\nSteam will close and start again."));
+        OnUi(() => shell().ConfirmAsync($"Switch Steam to {target.Name}?",
+            $"Steam closes and starts again with {target.Name}, then {game.Title} starts.", "Switch and play"));
 
     public Task<bool> ConfirmForceCloseSteamAsync() =>
-        OnUi(() => Dialogs.Confirm("Steam did not close within 30 seconds. It may still be saving to the cloud.\n\nForce Steam to close?"));
+        OnUi(() => shell().AskInPanelAsync("Steam is still open", "It may be saving to the cloud. Wait, or force it to close.", "Wait", "Force close"));
 
     public Task<bool> AskCloseRunningGameAsync() =>
-        OnUi(() => MessageBox.Show(Application.Current.MainWindow!,
-            "A Steam game is running. Free Game Launcher never closes games for you.\n\nClose the game, then press OK to try again, or Cancel.",
-            "Free Game Launcher", MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK);
+        OnUi(() => shell().AskInPanelAsync("A game is already running",
+            $"Close {shell().RunningSteamGameTitle() ?? "it"} first. Switching account restarts Steam, and that could lose your progress.",
+            "Cancel", "I closed it, continue"));
 }

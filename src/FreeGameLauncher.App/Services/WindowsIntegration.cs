@@ -10,7 +10,11 @@ public static class WindowsIntegration
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "FreeGameLauncher";
-    public const string StartupArg = "--startup";
+    /// <summary>Passed only by the Windows startup entry; with "Start minimised" on, the window stays hidden.</summary>
+    public const string StartupArg = "--tray";
+
+    /// <summary>The real value: Windows (Task Manager) can turn the entry off too.</summary>
+    public static bool StartsWithWindows() => Registry.CurrentUser.OpenSubKey(RunKey)?.GetValue(RunName) is string;
 
     public static void SetStartWithWindows(bool on)
     {

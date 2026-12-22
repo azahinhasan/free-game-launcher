@@ -1,0 +1,24 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Same names and values as mockup/styles.css. Use DynamicResource so the theme can change while the app runs. -->
+  <SolidColorBrush x:Key="BackgroundBrush" Color="#0E1512" />
+  <SolidColorBrush x:Key="SurfaceBrush" Color="#17211C" />
+  <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#202D26" />
+  <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#2A3A31" />
+  <SolidColorBrush x:Key="LineBrush" Color="#3A4C42" />
+  <SolidColorBrush x:Key="TextBrush" Color="#EEF6F0" />
+  <SolidColorBrush x:Key="TextMutedBrush" Color="#A9BAB0" />
+  <SolidColorBrush x:Key="AccentBrush" Color="#7FE0A8" />
+  <SolidColorBrush x:Key="AccentHoverBrush" Color="#9CEBBE" />
+  <SolidColorBrush x:Key="OnAccentBrush" Color="#06251A" />
+  <SolidColorBrush x:Key="SwitchBrush" Color="#FFC46B" />
+  <SolidColorBrush x:Key="DangerBrush" Color="#FF9D8C" />
+  <SolidColorBrush x:Key="StarBrush" Color="#FFD76A" />
+  <!-- On top of cover art these stay the same in both themes -->
+  <SolidColorBrush x:Key="OnArtBrush" Color="#EEF6F0" />
+  <SolidColorBrush x:Key="OnArtSwitchBrush" Color="#FFC46B" />
+  <SolidColorBrush x:Key="OnArtStarBrush" Color="#FFD76A" />
+  <SolidColorBrush x:Key="ArtButtonBrush" Color="#C70C120F" />
+  <SolidColorBrush x:Key="ShadeBrush" Color="#A8030705" />
+  <LinearGradientBrush x:Key="ArtScrimBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Offset="0" Color="#00040907" /><GradientStop Offset="1" Color="#E0040907" /></LinearGradientBrush>
+</ResourceDictionary>
