@@ -196,7 +196,7 @@ public sealed class LibraryDb
     });
 
     /// <summary>Adds a manual game with a generated id.</summary>
-    public Task<long> AddManualGameAsync(string title, string exePath, string? arguments = null, string? workingDir = null, bool runAsAdmin = false) => Task.Run(() =>
+    public Task<long> AddManualGameAsync(string title, string exePath, string? arguments = null, string? workingDir = null, bool runAsAdmin = false, string? sourceId = null) => Task.Run(() =>
     {
         using var c = Connect();
         using var tx = c.BeginTransaction();
@@ -204,7 +204,7 @@ public sealed class LibraryDb
         using var cmd = Cmd(c, tx, """
             INSERT INTO games (source, source_id, scanned_title, install_path, exe_path, launch_target, installed, first_seen, last_seen, is_new)
             VALUES ($s, $sid, $t, $dir, $exe, $exe, 1, $now, $now, 1) RETURNING id
-            """, ("$s", SourceIds.Manual), ("$sid", Guid.NewGuid().ToString("N")), ("$t", title),
+            """, ("$s", SourceIds.Manual), ("$sid", sourceId ?? Guid.NewGuid().ToString("N")), ("$t", title),
             ("$dir", Path.GetDirectoryName(exePath)), ("$exe", exePath), ("$now", now));
         var id = (long)cmd.ExecuteScalar()!;
         Exec(c, tx, "INSERT INTO game_user_data (game_id, arguments, working_dir, run_as_admin) VALUES ($id, $a, $w, $adm)",
@@ -385,6 +385,18 @@ public sealed class LibraryDb
     /// <summary>Closes sessions left open by a crash. Ends them at their start, so they add no playtime we cannot prove.</summary>
     public Task<int> CloseOpenSessionsAsync() => Task.Run(() => Exec(
         "UPDATE sessions SET ended_at = started_at, result = 'interrupted' WHERE ended_at IS NULL"));
+
+    public Task AddSessionAsync(long gameId, string? accountId, DateTime start, DateTime end, string result) => Task.Run(() => Exec(
+        "INSERT INTO sessions (game_id, account_id, started_at, ended_at, result) VALUES ($g, $a, $s, $e, $r)",
+        ("$g", gameId), ("$a", accountId), ("$s", Iso(start)), ("$e", Iso(end)), ("$r", result)));
+
+    /// <summary>Replaces the database with a backup copy.</summary>
+    public void RestoreFrom(string backupFile)
+    {
+        SqliteConnection.ClearAllPools();
+        File.Copy(backupFile, FilePath, overwrite: true);
+        Migrate();
+    }
 
     public Task ClearPlaytimeAsync() => Task.Run(() => Exec("DELETE FROM sessions"));
 
