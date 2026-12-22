@@ -13,7 +13,7 @@ public static class CheapSharkSource
     public const string Id = "cheapshark";
     public const string Website = "https://www.cheapshark.com/";
 
-    // CheapShark store numbers (docs/FINDINGS.md): Steam 1, GOG 7, Uplay 13, Epic Games Store 25.
+    // CheapShark store numbers (docs/FINDINGS.md): Steam 1, GOG 7, Uplay 13, Epic Games Store 25. EA (Origin, 8) is marked inactive, like Battle.net it has none.
     static readonly Dictionary<string, string> Stores = new()
     {
         ["1"] = SourceIds.Steam, ["7"] = SourceIds.Gog, ["13"] = SourceIds.Ubisoft, ["25"] = SourceIds.Epic,

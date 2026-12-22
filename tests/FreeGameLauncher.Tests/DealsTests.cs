@@ -79,6 +79,11 @@ public class DealsTests
         Assert.Equal(new DateTimeOffset(2026, 12, 22, 23, 59, 0, TimeSpan.Zero), offers.Single(o => o.Title == "Demonic Mahjong").EndsAt);
     }
 
+    [Fact]
+    public void GamerPowerEaGiveaway() => Assert.Equal(SourceIds.Ea, Assert.Single(GamerPowerSource.Parse("""
+        [{"title":"Some Game (EA App) Giveaway","type":"Game","platforms":"PC, EA","open_giveaway_url":"https://www.gamerpower.com/open/x","end_date":"N/A"}]
+        """)).Store);
+
     [Fact] public void GamerPowerNothingToday() => Assert.Empty(GamerPowerSource.Parse(Fixture("gamerpower-none.json")));
 
     [Theory]
@@ -193,9 +198,10 @@ public class DealsTests
     {
         var c = SaleCalendarSource.BuiltIn();
         Assert.Equal(new DateOnly(2026, 12, 22), c.Updated);
-        Assert.Equal(8, c.Sales.Count);
+        Assert.Equal(9, c.Sales.Count);
         var winter = c.Sales.Single(s => s.Id == "steam-winter-2026");
         Assert.Equal(("confirmed", "sale"), (winter.Status, winter.Kind));
+        Assert.Equal("shared.fastly.steamstatic.com", winter.Image?.Host); // the sale's own artwork for the banner
         Assert.Equal("event", c.Sales.Single(s => s.Id == "steam-next-fest-2027-02").Kind);
         Assert.False(c.IsOld(Day));
         Assert.True(c.IsOld(Day.AddDays(31)));
@@ -206,13 +212,14 @@ public class DealsTests
     {
         var c = SaleCalendarSource.Parse("""
             {"version":1,"updated":"2026-12-22","sales":[
-              {"id":"ok","store":"gog","name":"GOG Sale","start":"2027-01-10","end":null,"status":"rumour","url":"https://www.gog.com/"},
+              {"id":"ok","store":"gog","name":"GOG Sale","start":"2027-01-10","end":null,"status":"rumour","url":"https://www.gog.com/","image":"https://images.example/x.jpg"},
               {"id":"no-dates","store":"steam","name":"Someday Sale","start":null,"end":null,"url":"https://store.steampowered.com/"},
               {"id":"bad-link","store":"steam","name":"Phish","start":"2027-01-10","url":"https://steam-sale.example/"},
-              {"id":"bad-store","store":"origin","name":"Old","start":"2027-01-10","url":"https://www.gog.com/"}]}
+              {"id":"bad-store","store":"origin","name":"Old","start":"2027-01-10","url":"https://www.gog.com/"},
+              {"id":"ea","store":"ea","name":"EA Sale","start":"2027-01-10","url":"https://www.ea.com/"}]}
             """);
-        var only = Assert.Single(c.Sales);
-        Assert.Equal(("ok", "reported", (DateOnly?)null), (only.Id, only.Status, only.End));
+        Assert.Equal(["ok", "ea"], c.Sales.Select(s => s.Id));
+        Assert.Equal(("reported", (DateOnly?)null, (Uri?)null), (c.Sales[0].Status, c.Sales[0].End, c.Sales[0].Image));
     }
 
     [Theory]
@@ -224,7 +231,7 @@ public class DealsTests
         using var dir = new TempDir();
         var deals = new DealsService(dir.Path, new HttpClient(new FakeHttp(_ => Ok(body))), () => Day);
         var c = await deals.RefreshSalesAsync(default);
-        Assert.Equal(8, c.Sales.Count);
+        Assert.Equal(9, c.Sales.Count);
         Assert.False(File.Exists(dir.Combine("sales.json"))); // a bad download is never saved
         Assert.NotNull(deals.Load()[SaleCalendarSource.Id].Error);
     }
@@ -234,7 +241,7 @@ public class DealsTests
     {
         using var dir = new TempDir();
         var offline = new DealsService(dir.Path, new HttpClient(new FakeHttp(_ => throw new HttpRequestException("offline"))), () => Day);
-        Assert.Equal(8, (await offline.RefreshSalesAsync(default)).Sales.Count);
+        Assert.Equal(9, (await offline.RefreshSalesAsync(default)).Sales.Count);
 
         var newer = """{"version":1,"updated":"2027-01-02","sales":[{"id":"x","store":"steam","name":"New Sale","start":"2027-02-01","url":"https://store.steampowered.com/"}]}""";
         await new DealsService(dir.Path, new HttpClient(new FakeHttp(_ => Ok(newer))), () => Day).RefreshSalesAsync(default);

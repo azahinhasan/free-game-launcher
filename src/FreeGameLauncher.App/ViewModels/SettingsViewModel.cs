@@ -83,7 +83,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     ListRow DealsStoreList()
     {
         var row = new ListRow("dealsChosenStores", "Stores", null, "", needs: () => S.DealsEnabled && S.DealsStores == DealsStoreChoice.Chosen);
-        foreach (var (id, name) in new[] { (SourceIds.Steam, "Steam"), (SourceIds.Epic, "Epic Games"), (SourceIds.Gog, "GOG"), (SourceIds.Ubisoft, "Ubisoft"), (SourceIds.BattleNet, "Battle.net") })
+        foreach (var (id, name) in new[] { (SourceIds.Steam, "Steam"), (SourceIds.Epic, "Epic Games"), (SourceIds.Gog, "GOG"), (SourceIds.Ubisoft, "Ubisoft"), (SourceIds.BattleNet, "Battle.net"), (SourceIds.Ea, "EA app") })
             row.Items.Add(new ListItem
             {
                 Title = name,

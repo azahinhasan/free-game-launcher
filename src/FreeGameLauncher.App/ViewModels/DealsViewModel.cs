@@ -19,7 +19,7 @@ public sealed partial class DealChip(string? store, string label) : ObservableOb
 
 public sealed record FreeRow(string Title, string Store, string? OldPrice, string EndText, string? LeftText, string Meta, string StartText,
     Uri? Image, bool IsMystery, bool Owned, IRelayCommand Open);
-public sealed record SaleRow(string Store, string Name, string LeftText, string EndText, IRelayCommand Open);
+public sealed record SaleRow(string Name, string Store, string LeftText, string EndText, Uri? Image, IRelayCommand Open);
 public sealed record ComingRow(string Month, string Day, string Name, string Range, IRelayCommand Open);
 public sealed record DiscountRow(string Title, string Store, string OldPrice, string NewPrice, string Percent, Uri? Image, string SpokenName, IRelayCommand Open);
 
@@ -30,12 +30,14 @@ public sealed record DiscountRow(string Title, string Store, string OldPrice, st
 public sealed partial class DealsViewModel : ObservableObject
 {
     static readonly (string Id, string Name)[] Stores =
-        [(SourceIds.Steam, "Steam"), (SourceIds.Epic, "Epic Games"), (SourceIds.Gog, "GOG"), (SourceIds.Ubisoft, "Ubisoft"), (SourceIds.BattleNet, "Battle.net")];
+        [(SourceIds.Steam, "Steam"), (SourceIds.Epic, "Epic Games"), (SourceIds.Gog, "GOG"), (SourceIds.Ubisoft, "Ubisoft"), (SourceIds.BattleNet, "Battle.net"), (SourceIds.Ea, "EA app")];
     static string StoreName(string id) => Stores.FirstOrDefault(s => s.Id == id).Name ?? SourceIds.DisplayName(id);
 
     readonly MainViewModel shell;
     readonly DealsService deals = new(AppPaths.DataDir, DealsHttp.Client);
     readonly DispatcherTimer minute = new() { Interval = TimeSpan.FromMinutes(1) };
+    /// <summary>The banner moves to the next sale every 3 seconds on "All stores".</summary>
+    readonly DispatcherTimer carousel = new() { Interval = TimeSpan.FromSeconds(3) };
     Dictionary<string, SourceState> saved;
     SaleCalendarSource.Calendar calendar;
     HashSet<string> seen, told;
@@ -57,6 +59,8 @@ public sealed partial class DealsViewModel : ObservableObject
         shell.SettingsChanged += OnSettingsChanged;
         minute.Tick += (_, _) => Tick();
         minute.Start();
+        carousel.Tick += (_, _) => { if (store is null && IsShown && !CarouselPaused && System.Windows.SystemParameters.ClientAreaAnimation) { salePage++; ShowSale(); } };
+        carousel.Start();
         Rebuild();
     }
 
@@ -96,7 +100,7 @@ public sealed partial class DealsViewModel : ObservableObject
         if (store is not null && !allowed.Contains(store)) store = null;
         List<DealChip> chips = [new DealChip(null, "All stores") { IsChecked = store is null }, .. Stores.Where(s => allowed.Contains(s.Id)).Select(s => new DealChip(s.Id, s.Name) { IsChecked = s.Id == store })];
         foreach (var c in chips)
-            c.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DealChip.IsChecked) && c.IsChecked) { store = c.Store; Rebuild(); } };
+            c.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DealChip.IsChecked) && c.IsChecked) { (store, salePage, freePage) = (c.Store, 0, 0); Rebuild(); } };
         Chips = chips;
     }
 
@@ -109,8 +113,19 @@ public sealed partial class DealsViewModel : ObservableObject
         if (Country != country) { country = Country; if (Enabled) _ = RefreshAsync(force: false, withDiscounts: true, discountsNow: true); }
     }
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowNoFree))] public partial FreeRow? Hero { get; private set; }
-    [ObservableProperty] public partial IReadOnlyList<FreeRow> MoreFree { get; private set; } = [];
+    /// <summary>The banner: one running sale, on its own artwork. ‹ › step through the others.</summary>
+    [ObservableProperty] public partial SaleRow? HeroSale { get; private set; }
+    [ObservableProperty] public partial bool HasManySales { get; private set; }
+    [ObservableProperty] public partial string SalePosition { get; private set; } = "";
+    /// <summary>Free games to keep, <see cref="FreePerPage"/> at a time.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowNoFree))] public partial IReadOnlyList<FreeRow> FreeGames { get; private set; } = [];
+    [ObservableProperty] public partial bool HasFreePages { get; private set; }
+    [ObservableProperty] public partial bool CanPrevFree { get; private set; }
+    [ObservableProperty] public partial bool CanNextFree { get; private set; }
+    [ObservableProperty] public partial string FreePageText { get; private set; } = "";
+    const int FreePerPage = 6;
+    List<FreeRow> freeRows = [];
+    int salePage, freePage;
     [ObservableProperty] public partial IReadOnlyList<FreeRow> FreeSoon { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<SaleRow> SalesNow { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<ComingRow> ComingUp { get; private set; } = [];
@@ -133,7 +148,33 @@ public sealed partial class DealsViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DotStatus))] public partial bool HasNewFree { get; private set; }
     public string DotStatus => HasNewFree ? "New free game" : "";
 
-    public bool ShowNoFree => Hero is null && !IsFirstLoad;
+    public bool ShowNoFree => FreeGames.Count == 0 && !IsFirstLoad;
+
+    /// <summary>Mouse over the banner or keyboard focus in it: the carousel waits (set by the view).</summary>
+    public bool CarouselPaused { get; set; }
+
+    [RelayCommand] void NextSale() { salePage++; ShowSale(); RestartCarousel(); }
+    [RelayCommand] void PrevSale() { salePage--; ShowSale(); RestartCarousel(); }
+    // A click gets a full 3 seconds before the banner moves on.
+    void RestartCarousel() { carousel.Stop(); carousel.Start(); }
+    [RelayCommand] void NextFreePage() { freePage++; ShowFreePage(); }
+    [RelayCommand] void PrevFreePage() { freePage--; ShowFreePage(); }
+
+    void ShowSale()
+    {
+        var n = SalesNow.Count;
+        salePage = n == 0 ? 0 : (salePage % n + n) % n; // ‹ › wrap around
+        HeroSale = n == 0 ? null : SalesNow[salePage];
+        (HasManySales, SalePosition) = (n > 1, $"{salePage + 1} of {n}");
+    }
+
+    void ShowFreePage()
+    {
+        var pages = Math.Max(1, (freeRows.Count + FreePerPage - 1) / FreePerPage);
+        freePage = Math.Clamp(freePage, 0, pages - 1);
+        FreeGames = freeRows.Skip(freePage * FreePerPage).Take(FreePerPage).ToList();
+        (HasFreePages, CanPrevFree, CanNextFree, FreePageText) = (pages > 1, freePage > 0, freePage < pages - 1, $"Page {freePage + 1} of {pages}");
+    }
 
     public void SetNarrow(bool narrow) => IsNarrow = narrow;
 
@@ -177,6 +218,7 @@ public sealed partial class DealsViewModel : ObservableObject
         var now = DateTimeOffset.UtcNow;
         IsFirstLoad = DealsService.FreeGames(saved, now).Count == 0 && saved.Values.All(s => s.UpdatedAt is null);
         UpdatedText = "Updating…";
+        if (IsFirstLoad) _ = FirstLoadLimitAsync();
         try
         {
             if (force || DealsService.IsDue(saved, EpicFreeGamesSource.Id, DealsService.FreeGamesEvery, now) || DealsService.IsDue(saved, GamerPowerSource.Id, DealsService.FreeGamesEvery, now))
@@ -196,6 +238,16 @@ public sealed partial class DealsViewModel : ObservableObject
             Notices();
         }
     }
+
+    /// <summary>Spec: grey boxes for 10 seconds at most on a first load, then the no internet message.</summary>
+    async Task FirstLoadLimitAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        if (busy && IsFirstLoad) (IsFirstLoad, ShowError) = (false, true);
+    }
+
+    /// <summary>True when none of these sources has ever answered: the page cannot say "none" yet.</summary>
+    bool Never(params string[] ids) => ids.All(id => saved.GetValueOrDefault(id)?.UpdatedAt is null);
 
     /// <summary>Settings, "Tell me about…": one notification per free game and per sale, never while a game runs.</summary>
     void Notices()
@@ -238,24 +290,26 @@ public sealed partial class DealsViewModel : ObservableObject
         string KeepTime(string t) => new[] { culture.DateTimeFormat.AMDesignator, culture.DateTimeFormat.PMDesignator }
             .Where(d => d.Length > 0).Aggregate(t, (x, d) => x.Replace(" " + d, "\u00A0" + d));
         var shown = freeNow.Where(o => Match(o.Store)).OrderBy(o => o.EndsAt ?? DateTimeOffset.MaxValue).Select(Row).ToList();
-        Hero = shown.FirstOrDefault();
-        MoreFree = shown.Skip(1).ToList();
+        freeRows = shown;
+        ShowFreePage();
         var soon = allFree.Where(o => o.IsSoon(now) && Match(o.Store)).ToList();
         FreeSoon = soon.Select(o => Row(o) with { Meta = o.Title.StartsWith("Mystery Game", StringComparison.OrdinalIgnoreCase) ? $"{StoreName(o.Store)} · name hidden" : StoreName(o.Store) }).ToList();
         NoFreeTitle = storeName is null ? "No free games right now" : $"No free games on {storeName}";
         NoFreeText = soon.FirstOrDefault()?.StartsAt is { } next
             ? $"The next one starts {DealTexts.Starts(next, now, zone, culture).Replace("Today", "today at").Replace("Tomorrow", "tomorrow at")}."
             : "New ones show up here by themselves.";
+        if (Never(EpicFreeGamesSource.Id, GamerPowerSource.Id)) (NoFreeTitle, NoFreeText) = ("Could not load free games", "Check your internet connection, then choose Refresh.");
         NoSoonText = "Nothing announced yet";
 
         // Sales
         var sales = calendar.Sales.Where(s => Match(s.Store)).ToList();
         SalesNow = sales.Where(s => s.Kind == "sale" && s.IsRunning(now, zone))
             .OrderBy(s => DealTexts.SaleEnd(s, zone) ?? DateOnly.MaxValue)
-            .Select(s => new SaleRow(StoreName(s.Store), ShortSaleName(s), DealTexts.SaleLeft(s, now, zone),
+            .Select(s => new SaleRow(s.Name, StoreName(s.Store), DealTexts.SaleLeft(s, now, zone),
                 (DealTexts.SaleEnd(s, zone) is { } end ? $"Ends {DealTexts.Date(end, culture)}" : "End date not given") + (s.Status == "reported" ? " · reported" : ""),
-                new RelayCommand(() => OpenLink(s.Url.ToString()))))
+                s.Image, new RelayCommand(() => OpenLink(s.Url.ToString()))))
             .ToList();
+        ShowSale();
         var coming = sales.Where(s => !s.HasStarted(now, zone)).OrderBy(s => DealTexts.SaleStart(s, zone) ?? DateOnly.MaxValue).ToList();
         ComingUp = coming.Select(s => DealTexts.SaleStart(s, zone) is { } start
                 ? new ComingRow(start.ToString("MMM", culture), start.Day.ToString(culture), s.Name, Range(s, start, zone, culture), new RelayCommand(() => OpenLink(s.Url.ToString())))
@@ -267,13 +321,15 @@ public sealed partial class DealsViewModel : ObservableObject
                 ? "Dates confirmed by Steam. Other stores usually announce theirs close to the start." : null;
 
         // Discounts
-        var discounts = store == SourceIds.BattleNet ? [] : DealsService.Discounts(saved, now, MinPercent).Where(o => Match(o.Store)).Take(9).ToList();
+        var discounts = store is SourceIds.BattleNet or SourceIds.Ea ? [] : DealsService.Discounts(saved, now, MinPercent).Where(o => Match(o.Store)).Take(9).ToList();
         Discounts = discounts.Select(o => new DiscountRow(o.Title, StoreName(o.Store), DealTexts.Price(o.OldPrice ?? 0, o.Currency), DealTexts.Price(o.NewPrice ?? 0, o.Currency),
                 $"-{o.PercentOff}%", o.ImageUrl, $"{o.Title}, {o.PercentOff} percent off, {DealTexts.Price(o.NewPrice ?? 0, o.Currency)}, {StoreName(o.Store)}",
                 new RelayCommand(() => OpenLink(o.OpenUrl.ToString()))))
             .ToList();
-        DiscountsMessage = store == SourceIds.BattleNet ? "Discount prices are not available for Battle.net. Open its shop to see them."
-            : Discounts.Count == 0 ? "No discounts match. Try a smaller discount or another store." : null;
+        DiscountsMessage = store is SourceIds.BattleNet or SourceIds.Ea ? $"Discount prices are not available for {storeName}. Open its shop to see them."
+            : Discounts.Count > 0 ? null
+            : Never(SteamSpecialsSource.Id, CheapSharkSource.Id) ? "Could not load discounts. Check your internet connection, then choose Refresh."
+            : "No discounts match. Try a smaller discount or another store.";
         var other = discounts.Select(o => o.Currency).FirstOrDefault(c => c is not null and not "USD");
         PricesNote = other is null ? "Prices in US dollars." : $"Steam prices in {other}, others in US dollars.";
 
@@ -282,16 +338,6 @@ public sealed partial class DealsViewModel : ObservableObject
         ShowError = sources.Any(s => s.Error is not null);
         if (!busy) UpdatedText = sources.Select(s => s.UpdatedAt).Max() is { } at ? Updated(at, now, zone, culture) : "Not updated yet";
     }
-
-    /// <summary>"Steam Winter Sale" under "Steam" reads "Winter Sale"; "Epic Holiday Sale" under "Epic Games" reads "Holiday Sale".</summary>
-    static string ShortSaleName(SaleEvent s)
-    {
-        var name = StoreName(s.Store);
-        foreach (var prefix in new[] { name, name.Split(' ')[0] })
-            if (s.Name.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase)) return s.Name[(prefix.Length + 1)..];
-        return s.Name;
-    }
-
     static string Range(SaleEvent s, DateOnly start, TimeZoneInfo zone, CultureInfo culture)
     {
         var text = DealTexts.SaleEnd(s, zone) is not { } end ? $"From {DealTexts.Date(start, culture)}"

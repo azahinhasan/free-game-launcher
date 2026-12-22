@@ -89,7 +89,7 @@ public sealed class AppSettings
     public string? DealsCountry { get; set; }
     public DealsStoreChoice DealsStores { get; set; } = DealsStoreChoice.All;
     /// <summary>The stores ticked under "Choose…".</summary>
-    public List<string> DealsChosenStores { get; set; } = [SourceIds.Steam, SourceIds.Epic, SourceIds.Gog, SourceIds.Ubisoft, SourceIds.BattleNet];
+    public List<string> DealsChosenStores { get; set; } = [SourceIds.Steam, SourceIds.Epic, SourceIds.Gog, SourceIds.Ubisoft, SourceIds.BattleNet, SourceIds.Ea];
     /// <summary>Percent: 25, 50, 60 or 75.</summary>
     public int DealsMinPercent { get; set; } = 50;
     public bool DealsShowAddOns { get; set; }

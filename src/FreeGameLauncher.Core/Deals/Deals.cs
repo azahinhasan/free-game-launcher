@@ -24,7 +24,7 @@ public sealed record GameOffer(
 /// </summary>
 public sealed record SaleEvent(
     string Id, string Store, string Name, DateOnly? Start, DateOnly? End,
-    DateTimeOffset? StartUtc, DateTimeOffset? EndUtc, string Status, Uri Url, string Kind = "sale")
+    DateTimeOffset? StartUtc, DateTimeOffset? EndUtc, string Status, Uri Url, string Kind = "sale", Uri? Image = null)
 {
     public bool HasStarted(DateTimeOffset now, TimeZoneInfo zone) =>
         StartUtc is { } s ? s <= now : Start is not { } d || d <= Today(now, zone);
@@ -41,7 +41,7 @@ public sealed record SaleEvent(
 public static class DealLinks
 {
     static readonly string[] Hosts =
-        ["epicgames.com", "gamerpower.com", "steampowered.com", "steamstatic.com", "gog.com", "gog-statics.com", "ubisoft.com", "battle.net", "blizzard.com", "cheapshark.com"];
+        ["epicgames.com", "gamerpower.com", "steampowered.com", "steamstatic.com", "gog.com", "gog-statics.com", "ubisoft.com", "battle.net", "blizzard.com", "bnetcmsus-a.akamaihd.net", "ea.com", "cheapshark.com"];
 
     public static Uri? Safe(string? text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps

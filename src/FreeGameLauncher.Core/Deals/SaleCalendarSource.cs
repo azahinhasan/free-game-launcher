@@ -8,7 +8,7 @@ public static class SaleCalendarSource
 {
     public const string Id = "sales";
     public const string RawUrl = $"https://raw.githubusercontent.com/{Updates.Repo}/main/sales.json";
-    static readonly string[] Stores = [SourceIds.Steam, SourceIds.Epic, SourceIds.Gog, SourceIds.Ubisoft, SourceIds.BattleNet];
+    static readonly string[] Stores = [SourceIds.Steam, SourceIds.Epic, SourceIds.Gog, SourceIds.Ubisoft, SourceIds.BattleNet, SourceIds.Ea];
 
     public sealed record Calendar(DateOnly Updated, IReadOnlyList<SaleEvent> Sales)
     {
@@ -42,7 +42,7 @@ public static class SaleCalendarSource
             var (start, end, startUtc, endUtc) = (Date(Json.Str(s, "start")), Date(Json.Str(s, "end")), Time(Json.Str(s, "startUtc")), Time(Json.Str(s, "endUtc")));
             if (start is null && startUtc is null && end is null && endUtc is null) continue;
             sales.Add(new SaleEvent(id, store!, name, start, end, startUtc, endUtc,
-                Json.Str(s, "status") == "confirmed" ? "confirmed" : "reported", url, Json.Str(s, "kind") == "event" ? "event" : "sale"));
+                Json.Str(s, "status") == "confirmed" ? "confirmed" : "reported", url, Json.Str(s, "kind") == "event" ? "event" : "sale", DealLinks.Safe(Json.Str(s, "image"))));
         }
         return new Calendar(updated, sales);
     }

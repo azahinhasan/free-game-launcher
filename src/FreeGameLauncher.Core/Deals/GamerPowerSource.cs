@@ -12,7 +12,7 @@ public static class GamerPowerSource
 
     // GamerPower's platform names for our stores. Its PC list also holds Xbox, itch.io, IndieGala and others: those are left out.
     static readonly (string Platform, string Store)[] Stores =
-        [("Steam", SourceIds.Steam), ("Epic Games Store", SourceIds.Epic), ("GOG", SourceIds.Gog), ("Ubisoft", SourceIds.Ubisoft), ("Battle.net", SourceIds.BattleNet)];
+        [("Steam", SourceIds.Steam), ("Epic Games Store", SourceIds.Epic), ("GOG", SourceIds.Gog), ("Ubisoft", SourceIds.Ubisoft), ("Battle.net", SourceIds.BattleNet), ("EA", SourceIds.Ea), ("Origin", SourceIds.Ea)];
 
     /// <summary>Free games and add-ons on our stores. "No giveaways" comes as an object, not a list: that is an empty result.</summary>
     public static List<GameOffer> Parse(string json)

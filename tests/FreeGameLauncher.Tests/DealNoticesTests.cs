@@ -62,7 +62,7 @@ public class DealNoticesTests
         var s = store.Load();
         Assert.True(s.DealsEnabled);
         Assert.Equal((null, DealsStoreChoice.All, 50, false, false, false), (s.DealsCountry, s.DealsStores, s.DealsMinPercent, s.DealsShowAddOns, s.DealsNotifyFree, s.DealsNotifySales));
-        Assert.Equal(5, s.DealsChosenStores.Count);
+        Assert.Equal(6, s.DealsChosenStores.Count);
 
         (s.DealsEnabled, s.DealsCountry, s.DealsStores, s.DealsChosenStores) = (false, "GB", DealsStoreChoice.Chosen, [SourceIds.Gog]);
         store.Save(s);
