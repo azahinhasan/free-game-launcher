@@ -62,6 +62,8 @@ Name: "{autodesktop}\Free Game Launcher"; Filename: "{app}\FreeGameLauncher.exe"
 
 [Run]
 Filename: "{app}\FreeGameLauncher.exe"; Description: "{cm:LaunchProgram,Free Game Launcher}"; Flags: nowait postinstall skipifsilent
+; An update from inside the app runs setup quietly: open the app again when it is done.
+Filename: "{app}\FreeGameLauncher.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

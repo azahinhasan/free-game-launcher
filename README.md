@@ -21,6 +21,7 @@
 - **Playtime.** Imports your history from Steam, Epic and Battle.net, tracks every game you start from the app, and shows what you played this week.
 - **Stays up to date.** Notices installs and uninstalls, finds the same game listed twice, and fetches missing covers.
 - **Yours, on your PC.** The library stays in `%LocalAppData%\FreeGameLauncher`. The app never stores passwords, and only a game's name or ID is sent to the Steam store, Epic's picture server or Wikipedia to find a cover (you can turn that off).
+- **Updates.** Settings, Advanced, Check for updates looks for a newer release on GitHub, downloads it and installs it.
 
 ## Install
 
@@ -192,6 +193,8 @@ The script signs, with SHA-256 and a timestamp, every file of ours that is not a
 2. Run `.\publish.ps1` (with a certificate, if you have one).
 3. On GitHub, draft a new release with the tag `v<version>` (for example `v1.0.0`), paste the release notes, and attach `installable\FreeGameLauncher-Setup-<version>.exe` and `installable\FreeGameLauncher-<version>.exe`.
 4. Publish it. The version badge and the Download button at the top of this page point to the newest release by themselves.
+
+Installed copies find the release under Settings, Advanced, Check for updates. They read the newest release from GitHub, so keep the tag as `v<version>` and the setup file name as `FreeGameLauncher-Setup-<version>.exe`, and do not mark the release as a pre-release (pre-releases are not offered).
 
 ### Data
 

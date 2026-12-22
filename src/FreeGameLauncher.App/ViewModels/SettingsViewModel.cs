@@ -18,6 +18,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 {
     readonly MainViewModel shell;
     readonly ListRow folders, duplicates, removed, sources, accounts;
+    readonly ButtonRow updates;
     AppSettings S => shell.Settings;
 
     public SettingsViewModel(MainViewModel shell)
@@ -31,6 +32,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
             footerButton: new("How to add another account", Run: () => _ = shell.InfoAsync("Add another Steam account",
                 "In Steam, choose Change Account (not Sign out) and sign in with \u201cRemember password\u201d on. The account then shows here after the next sync.")));
+        updates = new ButtonRow("updates", "Updates", UpdateHelp(), new("Check for updates", Run: () => _ = CheckUpdatesAsync()));
         Sections = Build();
         shell.SettingsChanged += () => { foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh(); };
         foreach (var s in Sections) s.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SettingsSection.IsChecked) && s.IsChecked) Current = s; };
@@ -147,6 +149,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ]),
         new("advanced", "Advanced",
         [
+            updates,
             Toggle("detailedLogs", "Detailed logs", s => s.DetailedLogs, (s, v) => { s.DetailedLogs = v; s.DetailedLogsSince = v ? DateTime.UtcNow : null; },
                 "Turns off by itself after 7 days"),
             new ButtonRow("logs", "Logs", "The report leaves out login names, Steam IDs and your Windows name",
@@ -517,5 +520,45 @@ public sealed partial class SettingsViewModel : ObservableObject
         shell.SettingsStore.Replace(new AppSettings { FirstRunDone = true, Window = S.Window });
         foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh();
         shell.Toast.Show("Settings reset");
+    }
+
+    static string UpdateHelp(string? status = null) => $"Version {UpdateService.Current.ToString(3)}. " + (status ?? "Checks for a newer release on GitHub");
+
+    bool checkingUpdates;
+
+    async Task CheckUpdatesAsync()
+    {
+        if (checkingUpdates) return;
+        checkingUpdates = true;
+        try
+        {
+            updates.Help = UpdateHelp("Checking\u2026");
+            var latest = await UpdateService.LatestAsync();
+            if (latest is null || !Updates.IsNewer(latest.Version, UpdateService.Current))
+            {
+                updates.Help = UpdateHelp("You have the latest version");
+                return;
+            }
+            var v = latest.Version.ToString(3);
+            updates.Help = UpdateHelp($"Version {v} is available");
+            // Portable copies and developer builds were not installed by setup: show the release page instead.
+            if (!UpdateService.IsInstalled || latest.SetupUrl is null)
+            {
+                if (await shell.ConfirmAsync($"Version {v} is available", "This copy was not installed with setup, so it cannot update itself.", "Open the download page"))
+                    WindowsIntegration.Open(latest.PageUrl);
+                return;
+            }
+            if (!await shell.ConfirmAsync($"Update to version {v}?", "The update is downloaded from GitHub and installed.", "Update",
+                    "The app closes while it installs and opens again when it is done. Your games and settings are kept.")) return;
+            updates.Help = UpdateHelp($"Downloading version {v}\u2026");
+            var setup = await UpdateService.DownloadAsync(latest.SetupUrl);
+            ((App)Application.Current).ExitForUpdate(setup);
+        }
+        catch (Exception e)
+        {
+            Serilog.Log.Warning(e, "Update check failed");
+            updates.Help = UpdateHelp("Could not reach GitHub. Check your connection and try again");
+        }
+        finally { checkingUpdates = false; }
     }
 }

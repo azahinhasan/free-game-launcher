@@ -282,6 +282,15 @@ public partial class App : Application
         Dispatcher.BeginInvoke(() => Shutdown());
     }
 
+    string? setupToRun;
+
+    /// <summary>Closes the app, then runs the update setup (after the single-instance lock is released).</summary>
+    public void ExitForUpdate(string setup)
+    {
+        setupToRun = setup;
+        ExitApp();
+    }
+
     void ExitApp()
     {
         exiting = true;
@@ -296,6 +305,9 @@ public partial class App : Application
         tray?.Dispose();
         host?.Dispose();
         single?.Dispose();
+        if (setupToRun is not null)
+            try { FreeGameLauncher.App.Services.UpdateService.RunSetup(setupToRun); }
+            catch (Exception ex) { Log.Error(ex, "Could not start the update setup"); }
         Log.CloseAndFlush();
         base.OnExit(e);
     }
