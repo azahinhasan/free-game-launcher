@@ -106,6 +106,8 @@ public sealed class AppSettings
     public StartPage OpenOn { get; set; } = StartPage.Home;
     public HomeHero HomeHero { get; set; } = HomeHero.LastPlayed;
     public bool HomePlaytime { get; set; } = true;
+    /// <summary>Home: the right column (free games, sales, weekly playtime) folded away with its button.</summary>
+    public bool HomeSideHidden { get; set; }
     public CoverSize CoverSize { get; set; } = CoverSize.Medium;
     public bool ShowTitles { get; set; } = true;
     public MotionChoice ReduceMotion { get; set; } = MotionChoice.System;

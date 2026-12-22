@@ -45,7 +45,13 @@ public partial class MainWindow : Window
 
     void RestorePlacement()
     {
-        if (vm.Settings.Window is not { Width: >= 1000, Height: >= 680 } p) return;
+        if (vm.Settings.Window is not { Width: >= 1000, Height: >= 680 } p)
+        {
+            // First start: the default size (1162 x 992), smaller only when the screen is.
+            Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+            Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+            return;
+        }
         // If that screen is no longer connected, open on the main one.
         var onScreen = System.Windows.Forms.Screen.AllScreens.Any(s =>
         {

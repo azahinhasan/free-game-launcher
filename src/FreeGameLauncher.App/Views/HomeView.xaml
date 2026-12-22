@@ -4,9 +4,36 @@
              xmlns:vm="clr-namespace:FreeGameLauncher.App.ViewModels"
              xmlns:c="clr-namespace:FreeGameLauncher.App.Controls"
              xmlns:svc="clr-namespace:FreeGameLauncher.App.Services">
-  <!-- Home: two columns 2:1, two rows 47:53 (01-home.png) -->
+  <UserControl.Resources>
+    <!-- One item fills the carousel; the row of items slides under it -->
+    <Style x:Key="CarouselStyle" TargetType="c:Carousel">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+      <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></Setter.Value></Setter>
+      <Setter Property="ItemContainerStyle"><Setter.Value>
+        <Style TargetType="ContentPresenter">
+          <Setter Property="Width" Value="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=c:Carousel}}" />
+          <Setter Property="Height" Value="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=c:Carousel}}" />
+        </Style>
+      </Setter.Value></Setter>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="c:Carousel">
+          <!-- A Canvas lets the row be wider than the carousel; the Border clips it -->
+          <Border Background="Transparent" ClipToBounds="True"><Canvas><ItemsPresenter x:Name="PART_Items" /></Canvas></Border>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="HomeBadge" TargetType="Border">
+      <Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="8,3" /><Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    </Style>
+  </UserControl.Resources>
+  <!-- Home: two columns 2:1, two rows 33:67. Narrower than the default window (1162 px), the right column goes and the covers take its room. -->
   <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="2*" />
+      <!-- Widths set by HomeView.xaml.cs, which slides the right column in and out -->
+      <ColumnDefinition x:Name="GapColumn" Width="16" />
+      <ColumnDefinition x:Name="SideColumn" Width="*" />
+    </Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="33*" /><RowDefinition Height="16" /><RowDefinition Height="67*" /></Grid.RowDefinitions>
 
     <!-- The large game -->
@@ -62,9 +89,14 @@
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="Add a game" Style="{StaticResource RaisedButton}" Command="{Binding Shell.AddGameCommand}" Margin="0,0,12,0" />
             <Button Content="{Binding SeeAllLabel}" Style="{StaticResource RaisedButton}" Command="{Binding SeeAllCommand}" />
+            <!-- Folds the right column away, and brings it back -->
+            <Button x:Name="FoldButton" Style="{StaticResource RaisedButton}" Width="44" Padding="0" Margin="12,0,0,0" Click="FoldButton_Click"
+                    ToolTip="{Binding FoldName}" AutomationProperties.Name="{Binding FoldName}" Visibility="{Binding CanFoldSide, Converter={x:Static vm:Converters.Vis}}">
+              <TextBlock Text="{Binding FoldGlyph}" FontFamily="{StaticResource IconFont}" FontSize="16" />
+            </Button>
           </StackPanel>
         </Grid>
-        <ItemsControl ItemsSource="{Binding Covers}" Focusable="False" Margin="0,0,-12,-12" KeyboardNavigation.DirectionalNavigation="Contained">
+        <ItemsControl x:Name="CoverList" ItemsSource="{Binding Covers}" Focusable="False" Margin="0,0,-12,-12" KeyboardNavigation.DirectionalNavigation="Contained">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><UniformGrid Rows="3" Columns="{Binding Columns}" /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
@@ -78,82 +110,98 @@
       </DockPanel>
     </Border>
 
-    <!-- Right column: its own split, so the weekly card stays short and Free to keep gets the room. -->
-    <Grid Grid.Column="2" Grid.RowSpan="3">
-    <Grid.RowDefinitions><RowDefinition Height="68*" /><RowDefinition Height="16" /><RowDefinition Height="32*" /></Grid.RowDefinitions>
+    <!-- Right column: Free to keep and Sales on now, each moving by itself; weekly playtime below when it is on -->
+    <Grid x:Name="Side" Grid.Column="2" Grid.RowSpan="3">
+      <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
 
-    <!-- Free to keep (from the Deals page), or Recently added when Deals is off. Fills the right column when weekly playtime is off. -->
-    <Border>
-      <Border.Style>
-        <Style TargetType="Border" BasedOn="{StaticResource Card}">
-          <Setter Property="Grid.RowSpan" Value="1" />
-          <Style.Triggers><DataTrigger Binding="{Binding ShowWeek}" Value="False"><Setter Property="Grid.RowSpan" Value="3" /></DataTrigger></Style.Triggers>
-        </Style>
-      </Border.Style>
-      <Grid>
-        <!-- Free to keep -->
-        <DockPanel Visibility="{Binding ShowFree, Converter={x:Static vm:Converters.Vis}}">
-          <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-            <TextBlock Text="Free to keep" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />
-            <Button Content="See deals" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Command="{Binding SeeDealsCommand}" />
-          </Grid>
-          <TextBlock DockPanel.Dock="Top" Text="No free games right now. New ones show up here by themselves." Style="{StaticResource MutedText}" TextWrapping="Wrap"
-                     Visibility="{Binding Deals.FreeNowAll.Count, Converter={x:Static vm:Converters.IsZero}}" />
-          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <ItemsControl ItemsSource="{Binding Deals.FreeNowAll}" Focusable="False" Margin="0,0,18,0">
-              <ItemsControl.ItemTemplate>
+      <!-- Free to keep (from the Deals page), or Recently added when Deals is off -->
+      <Border Style="{StaticResource Card}">
+        <Grid>
+          <DockPanel Visibility="{Binding ShowFree, Converter={x:Static vm:Converters.Vis}}">
+            <TextBlock DockPanel.Dock="Top" Text="Free to keep" Style="{StaticResource Heading2Text}" Margin="0,0,0,12" />
+            <TextBlock DockPanel.Dock="Top" Text="No free games right now. New ones show up here by themselves." Style="{StaticResource MutedText}" TextWrapping="Wrap"
+                       Visibility="{Binding Deals.FreeNowAll.Count, Converter={x:Static vm:Converters.IsZero}}" />
+            <c:Carousel ItemsSource="{Binding Deals.FreeNowAll}" Style="{StaticResource CarouselStyle}" AutomationProperties.Name="Free games to keep">
+              <c:Carousel.ItemTemplate>
                 <DataTemplate DataType="{x:Type vm:FreeRow}">
-                  <Button Style="{StaticResource BareButton}" Command="{Binding Open}" Margin="0,0,0,4"
-                          AutomationProperties.Name="{Binding Title, StringFormat=Get {0} in its store}" ToolTip="Opens the store page">
-                    <DockPanel Background="Transparent" Margin="0,6">
-                      <Grid Width="44" Height="52" Margin="0,0,12,0">
-                        <Border CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}" />
-                        <Border CornerRadius="8" svc:WebPicture.Source="{Binding Image}" />
-                      </Grid>
-                      <TextBlock DockPanel.Dock="Right" Text="Owned" Style="{StaticResource SmallMutedText}" VerticalAlignment="Center" Margin="8,0,0,0"
-                                 Visibility="{Binding Owned, Converter={x:Static vm:Converters.Vis}}" />
-                      <TextBlock DockPanel.Dock="Right" Text="{Binding LeftText}" Style="{StaticResource StrongText}" FontSize="14" Foreground="{DynamicResource AccentBrush}"
-                                 VerticalAlignment="Center" Margin="8,0,0,0" Visibility="{Binding Owned, Converter={x:Static vm:Converters.NotVis}}" />
-                      <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource StrongText}" />
-                        <TextBlock Text="{Binding Meta}" Style="{StaticResource SmallMutedText}" TextWrapping="Wrap" />
-                      </StackPanel>
-                    </DockPanel>
-                  </Button>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </DockPanel>
-        <!-- Recently added: no internet needed -->
-        <DockPanel Visibility="{Binding ShowFree, Converter={x:Static vm:Converters.NotVis}}">
-          <TextBlock DockPanel.Dock="Top" Text="Recently added" Style="{StaticResource Heading2Text}" Margin="0,0,0,8" />
-          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <ItemsControl ItemsSource="{Binding RecentlyAdded}" Focusable="False" Margin="0,0,18,0">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate DataType="{x:Type vm:GameTileViewModel}">
-                  <Button Style="{StaticResource BareButton}" Margin="0,0,0,4" AutomationProperties.Name="{Binding Title}"
-                          Command="{Binding DataContext.OpenGameCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
-                    <DockPanel Background="Transparent" Margin="0,6">
-                      <Border Width="44" Height="52" Margin="0,0,12,0" CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}">
-                        <Border CornerRadius="8"><Border.Background><ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" /></Border.Background></Border>
+                  <Button Style="{StaticResource BareButton}" Command="{Binding Open}" ToolTip="Opens the store page"
+                          AutomationProperties.Name="{Binding Title, StringFormat=Get {0} in its store}">
+                    <Grid>
+                      <Border CornerRadius="14" Background="{DynamicResource SurfaceRaisedBrush}" />
+                      <Border CornerRadius="14" svc:WebPicture.Source="{Binding Image}" />
+                      <Border CornerRadius="14" Background="{DynamicResource ArtScrimBrush}" />
+                      <Border Style="{StaticResource HomeBadge}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Visibility="{Binding LeftText, Converter={x:Static vm:Converters.NotNull}}">
+                        <TextBlock Text="{Binding LeftText}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource OnAccentBrush}" />
                       </Border>
-                      <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource StrongText}" />
-                        <TextBlock Text="{Binding SourceName}" Style="{StaticResource SmallMutedText}" />
+                      <StackPanel VerticalAlignment="Bottom" Margin="16,0,16,14">
+                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource Heading2Text}" Foreground="{DynamicResource OnArtBrush}" TextWrapping="Wrap" MaxHeight="50" />
+                        <TextBlock Text="{Binding Meta}" Style="{StaticResource SmallText}" Foreground="{DynamicResource OnArtBrush}" Opacity="0.9" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        <TextBlock Text="Already in your library" Style="{StaticResource SmallText}" Foreground="{DynamicResource OnArtBrush}" Opacity="0.9"
+                                   Visibility="{Binding Owned, Converter={x:Static vm:Converters.Vis}}" />
                       </StackPanel>
-                    </DockPanel>
+                    </Grid>
                   </Button>
                 </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </DockPanel>
-      </Grid>
-    </Border>
+              </c:Carousel.ItemTemplate>
+            </c:Carousel>
+          </DockPanel>
+          <!-- Recently added: no internet needed -->
+          <DockPanel Visibility="{Binding ShowFree, Converter={x:Static vm:Converters.NotVis}}">
+            <TextBlock DockPanel.Dock="Top" Text="Recently added" Style="{StaticResource Heading2Text}" Margin="0,0,0,8" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+              <ItemsControl ItemsSource="{Binding RecentlyAdded}" Focusable="False" Margin="0,0,18,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="{x:Type vm:GameTileViewModel}">
+                    <Button Style="{StaticResource BareButton}" Margin="0,0,0,4" AutomationProperties.Name="{Binding Title}"
+                            Command="{Binding DataContext.OpenGameCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                      <DockPanel Background="Transparent" Margin="0,6">
+                        <Border Width="44" Height="52" Margin="0,0,12,0" CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}">
+                          <Border CornerRadius="8"><Border.Background><ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" /></Border.Background></Border>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource StrongText}" />
+                          <TextBlock Text="{Binding SourceName}" Style="{StaticResource SmallMutedText}" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </DockPanel>
+        </Grid>
+      </Border>
 
-    <!-- Played this week: seven bars, no chart library -->
-    <Border Grid.Row="2" Style="{StaticResource Card}" Visibility="{Binding ShowWeek, Converter={x:Static vm:Converters.Vis}}">
+      <!-- Sales on now in any chosen store: text only, no artwork -->
+      <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,0" Visibility="{Binding ShowSales, Converter={x:Static vm:Converters.Vis}}">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Sales on now" Style="{StaticResource Heading2Text}" Margin="0,0,0,8" />
+          <c:Carousel ItemsSource="{Binding Deals.SalesNowAll}" Style="{StaticResource CarouselStyle}" Height="72" AutomationProperties.Name="Sales on now">
+            <c:Carousel.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:SaleRow}">
+                <Button Style="{StaticResource BareButton}" Command="{Binding Open}" ToolTip="Opens the sale page"
+                        AutomationProperties.Name="{Binding Name}">
+                  <Border CornerRadius="12" Background="{DynamicResource SurfaceRaisedBrush}" Padding="14,0">
+                    <DockPanel VerticalAlignment="Center">
+                      <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <TextBlock Text="{Binding LeftText}" Style="{StaticResource StrongText}" FontSize="14" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Right" />
+                        <TextBlock Text="{Binding EndText}" Style="{StaticResource SmallMutedText}" HorizontalAlignment="Right" />
+                      </StackPanel>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Store}" Style="{StaticResource StrongText}" />
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource SmallMutedText}" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                </Button>
+              </DataTemplate>
+            </c:Carousel.ItemTemplate>
+          </c:Carousel>
+        </DockPanel>
+      </Border>
+
+      <!-- Played this week: seven bars, no chart library -->
+      <Border Grid.Row="2" Style="{StaticResource Card}" Height="220" Margin="0,16,0,0" Visibility="{Binding ShowWeek, Converter={x:Static vm:Converters.Vis}}">
       <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
           <TextBlock DockPanel.Dock="Right" Text="{Binding WeekTotal}" Style="{StaticResource Heading2Text}" VerticalAlignment="Center" />

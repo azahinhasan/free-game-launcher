@@ -20,6 +20,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     List<long> order = [];
     long? heroId;
     bool heroChosen;
+    bool watchingDeals;
 
     public MainViewModel Shell => shell;
 
@@ -30,7 +31,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         if (oldValue is not null) oldValue.IsHero = false;
         if (newValue is not null) newValue.IsHero = true;
     }
-    /// <summary>Three rows: 15 places (12 in a narrow window). Places stay empty only when the library has fewer games.</summary>
+    /// <summary>Three rows: 15 places (21 when the right column is hidden). Places stay empty only when the library has fewer games.</summary>
     public ObservableCollection<GameTileViewModel?> Covers { get; } = [];
     public ObservableCollection<GameTileViewModel> RecentlyAdded { get; } = [];
     /// <summary>The Deals page is on: the right column shows the games free to keep now.</summary>
@@ -39,7 +40,27 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     public ObservableCollection<DayBar> Week { get; } = [];
     [ObservableProperty] public partial string WeekTotal { get; set; } = "0 h";
     [ObservableProperty] public partial int Columns { get; set; } = 5;
-    [ObservableProperty] public partial bool IsNarrow { get; set; }
+    /// <summary>Narrower than the default window: no right column, and the covers take its room.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSide), nameof(CanFoldSide), nameof(FoldName), nameof(FoldGlyph))] public partial bool IsNarrow { get; set; }
+    /// <summary>The right column shows when the window is wide enough and it was not folded away.</summary>
+    public bool ShowSide => !IsNarrow && !shell.Settings.HomeSideHidden;
+    /// <summary>The fold button: only where the column could show.</summary>
+    public bool CanFoldSide => !IsNarrow;
+    public string FoldName => ShowSide ? "Hide the right column" : "Show the right column";
+    public string FoldGlyph => ShowSide ? "\uE89F" : "\uE8A0"; // close pane, open pane
+
+    /// <summary>The fold button. The view slides the column; this only remembers the choice and re-fills the covers.</summary>
+    public void ToggleSide()
+    {
+        shell.Settings.HomeSideHidden = !shell.Settings.HomeSideHidden;
+        shell.SettingsStore.SaveQuietly();
+        OnPropertyChanged(nameof(ShowSide));
+        OnPropertyChanged(nameof(FoldName));
+        OnPropertyChanged(nameof(FoldGlyph));
+        Fill();
+    }
+    /// <summary>Sales on now: only with the Deals page on and a sale running.</summary>
+    public bool ShowSales => ShowFree && shell.Deals.SalesNowAll.Count > 0;
     public bool ShowWeek => shell.Settings.TrackPlaytime && shell.Settings.HomePlaytime;
     public int GameCount => shell.Shown.Count();
     public string SeeAllLabel => $"See all {GameCount}";
@@ -47,6 +68,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
     /// <summary>Called when Home opens: picks the order of the covers, which then stays put while the page is open.</summary>
     public void OnShown()
     {
+        if (!watchingDeals) { watchingDeals = true; shell.Deals.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DealsViewModel.SalesNowAll)) OnPropertyChanged(nameof(ShowSales)); }; }
         var visible = Visible().ToList();
         // Recently played first; games never played fill the rest by name.
         order = visible.OrderByDescending(t => t.Game.LastPlayed ?? DateTime.MinValue)
@@ -90,7 +112,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
 
     void Fill()
     {
-        Columns = IsNarrow ? 4 : 5;
+        Columns = ShowSide ? 5 : 7;
         var count = Columns * 3;
         Covers.Clear();
         foreach (var id in order.Take(count)) Covers.Add(shell.Tile(id));
@@ -98,6 +120,7 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         Hero = heroId is { } h ? shell.Tile(h) : null;
         FillRecent();
         OnPropertyChanged(nameof(ShowFree));
+        OnPropertyChanged(nameof(ShowSales));
         OnPropertyChanged(nameof(ShowWeek));
         OnPropertyChanged(nameof(SeeAllLabel));
     }

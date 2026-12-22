@@ -129,6 +129,8 @@ public sealed partial class DealsViewModel : ObservableObject
     int salePage, freePage;
     [ObservableProperty] public partial IReadOnlyList<FreeRow> FreeSoon { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<SaleRow> SalesNow { get; private set; } = [];
+    /// <summary>Home, "Sales on now": every running sale in the chosen stores, whatever store button is on here.</summary>
+    [ObservableProperty] public partial IReadOnlyList<SaleRow> SalesNowAll { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<ComingRow> ComingUp { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<DiscountRow> Discounts { get; private set; } = [];
 
@@ -325,12 +327,14 @@ public sealed partial class DealsViewModel : ObservableObject
 
         // Sales
         var sales = calendar.Sales.Where(s => Match(s.Store)).ToList();
-        SalesNow = sales.Where(s => s.Kind == "sale" && s.IsRunning(now, zone))
+        List<SaleRow> Running(IEnumerable<SaleEvent> list) => list.Where(s => s.Kind == "sale" && s.IsRunning(now, zone))
             .OrderBy(s => DealTexts.SaleEnd(s, zone) ?? DateOnly.MaxValue)
             .Select(s => new SaleRow(s.Name, StoreName(s.Store), DealTexts.SaleLeft(s, now, zone),
                 (DealTexts.SaleEnd(s, zone) is { } end ? $"Ends {DealTexts.Date(end, culture)}" : "End date not given") + (s.Status == "reported" ? " · reported" : ""),
                 s.Image, new RelayCommand(() => _ = OpenLink(s.Url.ToString()))))
             .ToList();
+        SalesNow = Running(sales);
+        SalesNowAll = Enabled ? Running(calendar.Sales.Where(s => allowed.Contains(s.Store))) : [];
         ShowSale();
         var coming = sales.Where(s => !s.HasStarted(now, zone)).OrderBy(s => DealTexts.SaleStart(s, zone) ?? DateOnly.MaxValue).ToList();
         ComingUp = coming.Select(s => DealTexts.SaleStart(s, zone) is { } start
