@@ -24,6 +24,7 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         new BattleNetSource(registry, settings().SourcePath(SourceIds.BattleNet), BattleNetSource.DefaultConfig),
         new EaSource(registry, settings().SourcePath(SourceIds.Ea)),
         new RiotSource(registry, settings().SourcePath(SourceIds.Riot)),
+        new XboxSource(settings().SourcePath(SourceIds.Xbox)),
         new FolderSource(settings().ScanFolders, manualExes),
     ];
 

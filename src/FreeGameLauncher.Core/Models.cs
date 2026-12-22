@@ -2,9 +2,9 @@ namespace FreeGameLauncher.Core;
 
 public static class SourceIds
 {
-    public const string Steam = "steam", Epic = "epic", Ubisoft = "ubisoft", Gog = "gog", BattleNet = "battlenet", Ea = "ea", Riot = "riot",
+    public const string Steam = "steam", Epic = "epic", Ubisoft = "ubisoft", Gog = "gog", BattleNet = "battlenet", Ea = "ea", Riot = "riot", Xbox = "xbox",
         Folder = "folder", Manual = "manual";
-    public static readonly string[] All = [Steam, Epic, Ubisoft, Gog, BattleNet, Ea, Riot, Folder, Manual];
+    public static readonly string[] All = [Steam, Epic, Ubisoft, Gog, BattleNet, Ea, Riot, Xbox, Folder, Manual];
 
     /// <summary>Started by running an exe directly (not a launcher link).</summary>
     public static bool StartsExe(string source) => source is Gog or Ea or Folder or Manual;
@@ -12,7 +12,7 @@ public static class SourceIds
     public static string DisplayName(string source) => source switch
     {
         Steam => "Steam", Epic => "Epic Games", Ubisoft => "Ubisoft Connect", Gog => "GOG", BattleNet => "Battle.net", Ea => "EA app",
-        Riot => "Riot Client", Folder => "Game folders", Manual => "Manual", _ => source,
+        Riot => "Riot Client", Xbox => "Xbox", Folder => "Game folders", Manual => "Manual", _ => source,
     };
 }
 
