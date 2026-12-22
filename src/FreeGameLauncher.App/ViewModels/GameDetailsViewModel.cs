@@ -28,6 +28,7 @@ public sealed partial class GameDetailsViewModel : ObservableObject
         AccountOptions = [new Choice(null, "Found automatically"), .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, a.Name))];
         account = AccountOptions.FirstOrDefault(o => (string?)o.Value == g.AccountId) ?? AccountOptions[0];
         loaded = true;
+        _ = LoadPlaytimeAsync();
     }
 
     readonly bool loaded;
@@ -50,8 +51,32 @@ public sealed partial class GameDetailsViewModel : ObservableObject
     public bool HasAccountChoice => IsSteam && shell.SteamAccounts.Count > 1;
     public IReadOnlyList<Choice> AccountOptions { get; }
 
+    // ---- this game's playtime ----
+
+    public System.Collections.ObjectModel.ObservableCollection<DayBar> Week { get; } = [];
+    [ObservableProperty] public partial string WeekTotal { get; set; } = "0 h";
+    [ObservableProperty] public partial string LastSession { get; set; } = "None yet";
+    [ObservableProperty] public partial string SessionCount { get; set; } = "0";
+    public string TotalPlaytime => G.Playtime == TimeSpan.Zero ? "0 h" : GameTileViewModel.Hours(G.Playtime);
+    public bool ShowPlaytime => shell.Settings.TrackPlaytime;
+
+    /// <summary>Total (Steam's own count included), this week by day, the last session and how many sessions this app recorded.</summary>
+    async Task LoadPlaytimeAsync()
+    {
+        var sessions = (await shell.Db.GetSessionsAsync(G.Id)).Where(s => s.EndedAt is not null).ToList();
+        var hours = WeekPlaytime.Hours(sessions, DateTime.Now);
+        var max = Math.Max(hours.Max(), 0.0001);
+        string[] days = ["M", "T", "W", "T", "F", "S", "S"];
+        for (var i = 0; i < 7; i++) Week.Add(new DayBar(days[i], hours[i], hours[i] / max));
+        var week = hours.Sum();
+        WeekTotal = week <= 0 ? "0 h" : GameTileViewModel.Hours(TimeSpan.FromHours(week));
+        SessionCount = sessions.Count.ToString();
+        if (sessions.MaxBy(s => s.StartedAt) is { } last)
+            LastSession = $"{GameTileViewModel.Hours(last.EndedAt!.Value - last.StartedAt)}, {GameTileViewModel.Ago(last.StartedAt)}";
+    }
+
     /// <summary>Playtime, last played, size and launcher, in one line.</summary>
-    public IEnumerable<string> Facts => new[] { Tile.PlaytimeShort, Tile.LastPlayedText, Tile.SizeText, Tile.SourceName }.Where(s => s.Length > 0);
+    public IEnumerable<string> Facts => new[] { ShowPlaytime ? "" : Tile.PlaytimeShort, Tile.LastPlayedText, Tile.SizeText, Tile.SourceName }.Where(s => s.Length > 0);
 
     Choice account;
     public Choice Account

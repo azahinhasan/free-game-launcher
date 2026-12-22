@@ -23,7 +23,7 @@
             <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="14" />
           </Button>
         </Grid>
-        <Grid Height="150" Margin="0,16,0,0">
+        <Grid Height="96" Margin="0,16,0,0">
           <Border CornerRadius="12" Background="{DynamicResource SurfaceRaisedBrush}" />
           <Border CornerRadius="12"><Border.Background><ImageBrush ImageSource="{Binding Tile.Hero}" Stretch="UniformToFill" /></Border.Background></Border>
         </Grid>
@@ -41,6 +41,37 @@
           <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Style="{StaticResource MutedText}" Margin="0,0,20,4" /></DataTemplate></ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <!-- This game's playtime -->
+        <Border Style="{StaticResource Card}" Padding="16" Margin="0,16,0,0" Visibility="{Binding ShowPlaytime, Converter={x:Static vm:Converters.Vis}}">
+          <StackPanel>
+            <TextBlock Text="Playtime" Style="{StaticResource StrongText}" />
+            <UniformGrid Columns="4" Margin="0,12,0,0">
+              <StackPanel><TextBlock Text="{Binding TotalPlaytime}" Style="{StaticResource StrongText}" /><TextBlock Text="In total" Style="{StaticResource SmallMutedText}" /></StackPanel>
+              <StackPanel><TextBlock Text="{Binding WeekTotal}" Style="{StaticResource StrongText}" /><TextBlock Text="This week" Style="{StaticResource SmallMutedText}" /></StackPanel>
+              <StackPanel><TextBlock Text="{Binding SessionCount}" Style="{StaticResource StrongText}" /><TextBlock Text="Sessions" Style="{StaticResource SmallMutedText}" /></StackPanel>
+              <StackPanel><TextBlock Text="{Binding LastSession}" Style="{StaticResource StrongText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding LastSession}" /><TextBlock Text="Last session" Style="{StaticResource SmallMutedText}" /></StackPanel>
+            </UniformGrid>
+            <ItemsControl ItemsSource="{Binding Week}" Focusable="False" Height="96" Margin="0,12,0,0" AutomationProperties.Name="Hours played each day this week">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:DayBar}">
+                  <Grid Margin="4,0" AutomationProperties.Name="{Binding Value}">
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="16" />
+                      <RowDefinition Height="{Binding Fraction, Converter={x:Static vm:Converters.RestStars}}" />
+                      <RowDefinition Height="{Binding Fraction, Converter={x:Static vm:Converters.Stars}}" />
+                      <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="1" Text="{Binding Value}" Style="{StaticResource SmallMutedText}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                    <Border Grid.Row="2" CornerRadius="3,3,0,0" Background="{DynamicResource AccentBrush}" />
+                    <TextBlock Grid.Row="3" Text="{Binding Day}" Style="{StaticResource SmallMutedText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
 
         <TextBlock Text="Title" Style="{StaticResource Label}" />
         <TextBox Text="{Binding Title}" AutomationProperties.Name="Title" />
