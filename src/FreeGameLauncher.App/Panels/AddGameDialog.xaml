@@ -10,7 +10,7 @@
       <TextBlock Text="Add a game" Style="{StaticResource Heading1Text}" FontSize="24" />
 
       <!-- One game, by its file -->
-      <StackPanel Visibility="{Binding FolderMode, Converter={x:Static vm:Converters.NotVis}}">
+      <StackPanel>
         <TextBlock Text="Choose the file that starts the game, or drag it onto this window." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,12,0,16" />
         <TextBlock Text="Game file" Style="{StaticResource StrongText}" FontSize="14" Margin="0,0,0,8" />
         <Grid>
@@ -34,7 +34,8 @@
           <CheckBox Style="{StaticResource Switch}" HorizontalAlignment="Right" IsChecked="{Binding RunAsAdmin}" AutomationProperties.Name="Run as administrator" />
         </Grid>
         <Grid Margin="0,16,0,0">
-          <Button Content="Scan a folder instead" Style="{StaticResource RaisedButton}" HorizontalAlignment="Left" Command="{Binding ToggleModeCommand}" />
+          <Button Content="Add a game folder…" Style="{StaticResource RaisedButton}" HorizontalAlignment="Left" Command="{Binding AddFolderCommand}"
+                  ToolTip="Every game in the folder is added, and new ones as they appear. Manage folders in Settings, Library and sync." />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="Cancel" Style="{StaticResource RaisedButton}" Command="{Binding CancelCommand}" Margin="0,0,12,0" />
             <Button Content="Add game" Style="{StaticResource PrimaryButton}" Command="{Binding AddCommand}" />
@@ -42,47 +43,6 @@
         </Grid>
       </StackPanel>
 
-      <!-- Every game in a folder -->
-      <StackPanel Visibility="{Binding FolderMode, Converter={x:Static vm:Converters.Vis}}">
-        <TextBlock Text="Choose a folder with games in it. Each game's main program is found for you." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,12,0,16" />
-        <TextBlock Text="Folder" Style="{StaticResource StrongText}" FontSize="14" Margin="0,0,0,8" />
-        <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <TextBox Style="{StaticResource Field}" Text="{Binding Folder}" Tag="For example D:\Games" AutomationProperties.Name="Folder" />
-          <Button Grid.Column="1" Content="Browse" Style="{StaticResource RaisedButton}" Margin="12,0,0,0" Command="{Binding BrowseFolderCommand}" />
-          <Button Grid.Column="2" Content="Scan" Style="{StaticResource RaisedButton}" Margin="12,0,0,0" Command="{Binding ScanCommand}" />
-        </Grid>
-        <TextBlock Text="{Binding ScanMessage}" Style="{StaticResource MutedText}" Margin="0,12,0,0" TextWrapping="Wrap" Visibility="{Binding ScanMessage, Converter={x:Static vm:Converters.NotNull}}" />
-        <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0" Focusable="False">
-          <ItemsControl ItemsSource="{Binding Found}" Focusable="False">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate DataType="{x:Type vm:FoundGame}">
-                <Border Style="{StaticResource InnerRow}" Margin="0,0,0,8" ToolTip="{Binding Exe}">
-                  <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
-                    <CheckBox Style="{StaticResource TickBox}" IsChecked="{Binding Add}" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.Name="{Binding Title}" />
-                    <TextBox Grid.Column="1" Style="{StaticResource Field}" Height="40" Text="{Binding Title}" AutomationProperties.Name="Title" />
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
-        <Grid Margin="0,8,0,0">
-          <StackPanel VerticalAlignment="Center" Margin="0,0,64,0">
-            <TextBlock Text="Keep watching this folder" Style="{StaticResource StrongText}" FontSize="14" />
-            <TextBlock Text="Games added to it later show up by themselves" Style="{StaticResource SmallMutedText}" />
-          </StackPanel>
-          <CheckBox Style="{StaticResource Switch}" HorizontalAlignment="Right" IsChecked="{Binding KeepWatching}" AutomationProperties.Name="Keep watching this folder" />
-        </Grid>
-        <Grid Margin="0,16,0,0">
-          <Button Content="Add one game instead" Style="{StaticResource RaisedButton}" HorizontalAlignment="Left" Command="{Binding ToggleModeCommand}" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="Cancel" Style="{StaticResource RaisedButton}" Command="{Binding CancelCommand}" Margin="0,0,12,0" />
-            <Button Content="Add games" Style="{StaticResource PrimaryButton}" Command="{Binding AddFoundCommand}" />
-          </StackPanel>
-        </Grid>
-      </StackPanel>
     </StackPanel>
   </Border>
 </UserControl>

@@ -23,6 +23,21 @@ public class SyncRulesTests : IDisposable
     async Task<Game> One(string id) => (await db.GetGamesAsync()).Single(g => g.SourceId == id);
 
     [Fact]
+    public async Task ClearAndScanAgain_ForgetsFoundGamesAndRemovals_KeepsHandAdded()
+    {
+        await Sync(Done(G("1"), G("2")));
+        await db.RemoveAsync([(await One("2")).Id]);
+        var manual = await db.AddManualGameAsync("Mine", @"C:\Games\mine.exe");
+
+        await db.ClearScannedGamesAsync();
+
+        Assert.Equal([manual], (await db.GetGamesAsync()).Select(g => g.Id));
+        Assert.Empty(await db.GetRemovedAsync());
+        await Sync(Done(G("1"), G("2")));
+        Assert.Equal(3, (await db.GetGamesAsync()).Count); // the removed game comes back too
+    }
+
+    [Fact]
     public async Task NewGame_IsAdded_AndMarkedNew()
     {
         var s = await Sync(Done(G("1")));

@@ -23,8 +23,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(MainViewModel shell)
     {
         this.shell = shell;
-        folders = new ListRow("scanFolders", "Folders to scan for other games", "Games found in these folders are added by themselves, now and when new ones appear",
-            "No folders added", headerButton: new("Add folder", Run: () => _ = AddFolderAsync()));
+        folders = new ListRow("scanFolders", "Game folders", "For games without a launcher. Every game in these folders is added by itself, now and when new ones appear. Remove a folder to take its games out",
+            "No folders yet", headerButton: new("Add folder", Run: () => _ = AddFolderAsync()));
         removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
         sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
         accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
@@ -89,6 +89,8 @@ public sealed partial class SettingsViewModel : ObservableObject
                 "Shows games that were installed before"),
             folders,
             removed,
+            new ButtonRow("clearLibrary", "Clear and scan again", "Takes out every game found by a launcher or game folder, then finds them all again. Games you added yourself stay",
+                new("Clear and scan…", Kind: ButtonKind.Danger, Run: () => _ = ClearAndScanAsync())),
         ]),
         new("sources", "Launchers", [sources]),
         new("accounts", "Accounts and launching",
@@ -196,11 +198,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             case "library":
                 folders.Items.Clear();
                 foreach (var f in S.ScanFolders.ToList())
+                {
+                    // Every game in the folder, whoever found it (a launcher, the folder scan, or you).
+                    var n = shell.Shown.Count(t => (t.Game.InstallPath ?? t.Game.ExePath)?.StartsWith(f.TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase) == true);
                     folders.Items.Add(new ListItem
                     {
-                        Title = f, Detail = Directory.Exists(f) ? null : "Not found. The drive may not be connected",
-                        Buttons = [new("Remove", Run: () => { S.ScanFolders.Remove(f); Save(); _ = ReloadListsAsync(); })],
+                        Title = f,
+                        Detail = Directory.Exists(f) ? $"{n} {(n == 1 ? "game" : "games")}" : "Not found. The drive may not be connected",
+                        Buttons = [new("Scan", Run: () => _ = ScanFoldersAsync()), new("Remove", Run: () => _ = RemoveFolderAsync(f))],
                     });
+                }
                 removed.Items.Clear();
                 foreach (var r in await shell.Db.GetRemovedAsync())
                     removed.Items.Add(new ListItem
@@ -226,6 +233,39 @@ public sealed partial class SettingsViewModel : ObservableObject
         await ReloadListsAsync();
     }
 
+    async Task ScanFoldersAsync()
+    {
+        await shell.SyncAsync(SourceIds.Folder, announce: true);
+        await ReloadListsAsync();
+    }
+
+    /// <summary>The folder's games leave the library with the next scan; their edits come back if the folder is added again.</summary>
+    async Task RemoveFolderAsync(string folder)
+    {
+        S.ScanFolders.Remove(folder);
+        Save();
+        await shell.SyncAsync(SourceIds.Folder);
+        await ReloadListsAsync();
+    }
+
+    async Task ClearAndScanAsync()
+    {
+        if (!await shell.ConfirmAsync("Clear the library and scan again?",
+                "Every game found by a launcher or game folder is taken out, with its favourite, tags, changes and playtime recorded by this app, " +
+                "and the removed games list is emptied. Then every launcher and folder is scanned again. Games you added yourself stay.\n\n" +
+                "A backup is made first, so Restore in Data and privacy can undo this.", "Clear and scan", kind: ButtonKind.Danger)) return;
+        try { await Task.Run(() => LibraryTransfer.BackupNow(shell.Db, AppPaths.Backups, AppSettings.BackupsToKeep)); }
+        catch (Exception e)
+        {
+            Serilog.Log.Warning(e, "Backup before clearing failed");
+            shell.Toast.Show("The backup could not be made, so nothing was cleared.");
+            return;
+        }
+        await shell.Db.ClearScannedGamesAsync();
+        await shell.SyncAsync(null, announce: true);
+        await ReloadListsAsync();
+    }
+
     async Task RestoreGameAsync(RemovedGame r)
     {
         await shell.Db.RestoreAsync(r.GameId);
@@ -239,6 +279,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var list = new List<ListItem>();
         foreach (var src in shell.Sync.AllSources())
         {
+            if (src.Id == SourceIds.Folder) continue; // game folders live under Library and sync
             var st = await src.DetectAsync(default);
             var id = src.Id;
             var cfg = S.Source(id);

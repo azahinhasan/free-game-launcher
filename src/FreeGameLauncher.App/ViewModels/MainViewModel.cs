@@ -209,7 +209,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     public GameTileViewModel? Tile(long id) => tiles.GetValueOrDefault(id);
 
-    public bool SourceEnabled(string source) => settings.Current.Sources.GetValueOrDefault(source)?.Enabled != false;
+    // Game folders have no switch: the folder list in Settings is what turns them on and off.
+    public bool SourceEnabled(string source) => source == SourceIds.Folder || settings.Current.Sources.GetValueOrDefault(source)?.Enabled != false;
 
     public string? AccountName(string? id) => id is null ? null : SteamAccounts.FirstOrDefault(a => a.SourceAccountId == id)?.Name;
 
@@ -645,7 +646,6 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var s = settings.Current;
         if (!s.ScanFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) s.ScanFolders.Add(folder);
-        if (s.Source(SourceIds.Folder).Enabled == false) s.Source(SourceIds.Folder).Enabled = null;
         settings.Save(); // restarts the watcher with the new folder
         await SyncAsync(SourceIds.Folder);
     }

@@ -2,14 +2,15 @@ namespace FreeGameLauncher.Core.Sources;
 
 /// <summary>
 /// The user's game folders: every subfolder with a likely game exe is one game, added on sync.
-/// Identified by exe path, so sync rules (removed stays removed, edits kept) apply as for launchers.
+/// Identified by its folder, so sync rules (removed stays removed, edits kept) apply as for launchers.
 /// </summary>
 public sealed class FolderSource(IReadOnlyList<string> folders, IReadOnlySet<string> manualExes) : IGameSource
 {
     public string Id => SourceIds.Folder;
 
+    // Always "found": with no folders left, the scan finds nothing and the removed folders' games leave the library.
     public Task<SourceStatus> DetectAsync(CancellationToken ct) =>
-        Task.FromResult(new SourceStatus(folders.Count > 0, folders.Count > 0 ? string.Join("; ", folders) : null));
+        Task.FromResult(new SourceStatus(true, folders.Count > 0 ? string.Join("; ", folders) : null));
 
     public Task<ScanResult> ScanAsync(CancellationToken ct) => Task.Run(() =>
     {

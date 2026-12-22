@@ -400,6 +400,19 @@ public sealed class LibraryDb
 
     public Task ClearPlaytimeAsync() => Task.Run(() => Exec("DELETE FROM sessions"));
 
+    /// <summary>
+    /// "Clear and scan again": forgets every game a launcher or game folder found (with its edits, tags and sessions) and the
+    /// removed list, so the next sync starts fresh. Games added by hand cannot be found again, so they stay.
+    /// </summary>
+    public Task ClearScannedGamesAsync() => Task.Run(() =>
+    {
+        using var c = Connect();
+        using var tx = c.BeginTransaction();
+        Exec(c, tx, "DELETE FROM games WHERE source <> $m", ("$m", SourceIds.Manual));
+        Exec(c, tx, "DELETE FROM exclusions WHERE source <> $m", ("$m", SourceIds.Manual));
+        tx.Commit();
+    });
+
     /// <summary>Finished sessions of every game that started at or after <paramref name="sinceUtc"/>.</summary>
     public Task<List<Session>> GetSessionsSinceAsync(DateTime sinceUtc) => Task.Run(() =>
     {

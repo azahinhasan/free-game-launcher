@@ -35,7 +35,7 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         {
             var s = settings();
             var known = await db.GetGamesAsync(ct);
-            manualExes = known.Where(g => g.IsManual && g.ExePath is not null)
+            manualExes = known.Where(g => g.IsManual && !g.Removed && g.ExePath is not null) // a removed one no longer stands in for the folder's copy
                 .Select(g => g.ExePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var scans = new List<(string, ScanResult)>();
             var tasks = new List<Task<(string, ScanResult)?>>();
@@ -43,7 +43,7 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
             {
                 if (only is not null && source.Id != only) continue;
                 var cfg = s.Source(source.Id);
-                if (cfg.Enabled == false) continue;
+                if (cfg.Enabled == false && source.Id != SourceIds.Folder) continue; // folders are on while listed
                 tasks.Add(ScanOne(source, cfg, ct));
             }
             foreach (var r in await Task.WhenAll(tasks)) if (r is { } x) scans.Add(x);
