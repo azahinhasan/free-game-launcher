@@ -41,7 +41,7 @@ public sealed record SaleEvent(
 public static class DealLinks
 {
     static readonly string[] Hosts =
-        ["epicgames.com", "gamerpower.com", "steampowered.com", "steamstatic.com", "gog.com", "ubisoft.com", "battle.net", "blizzard.com", "cheapshark.com"];
+        ["epicgames.com", "gamerpower.com", "steampowered.com", "steamstatic.com", "gog.com", "gog-statics.com", "ubisoft.com", "battle.net", "blizzard.com", "cheapshark.com"];
 
     public static Uri? Safe(string? text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps

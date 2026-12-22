@@ -125,6 +125,7 @@ public class DealsTests
     [InlineData("https://store.epicgames.com/p/x", true)]
     [InlineData("https://www.gamerpower.com/open/x", true)]
     [InlineData("https://shop.battle.net/", true)]
+    [InlineData("https://images.gog-statics.com/x.jpg", true)]
     [InlineData("http://store.epicgames.com/p/x", false)]
     [InlineData("https://epicgames.com.evil.example/", false)]
     [InlineData("https://notepicgames.com/", false)]

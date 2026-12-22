@@ -38,7 +38,7 @@ public static class CheapSharkSource
             var appId = Json.Str(d, "steamAppID") is { } a && Regex.IsMatch(a, "^[0-9]{1,10}$") ? a : null;
             offers.Add(new GameOffer($"cheapshark:{dealId}", Id, store, title, OfferKind.Discount, old, price, "USD", (int)Math.Round(savings),
                 null, null, new Uri($"https://www.cheapshark.com/redirect?dealID={dealId}"),
-                appId is null ? DealLinks.Safe(Json.Str(d, "thumb")) : SteamSpecialsSource.Picture(appId), store == SourceIds.Steam ? appId : null));
+                appId is null ? DealLinks.Safe(System.Net.WebUtility.HtmlDecode(Json.Str(d, "thumb"))) : SteamSpecialsSource.Picture(appId), store == SourceIds.Steam ? appId : null));
         }
         return offers;
     }

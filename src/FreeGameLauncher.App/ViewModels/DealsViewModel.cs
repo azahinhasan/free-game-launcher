@@ -231,9 +231,12 @@ public sealed partial class DealsViewModel : ObservableObject
             var ends = DealTexts.Ends(o.EndsAt, now, zone, culture);
             return new FreeRow(o.Title, StoreName(o.Store), o.OldPrice is { } p ? DealTexts.Price(p, o.Currency) : null,
                 ends, o.EndsAt is { } e ? DealTexts.Left(e, now) : null, $"{StoreName(o.Store)} · {ends}",
-                o.StartsAt is { } s ? DealTexts.Starts(s, now, zone, culture) : "", o.ImageUrl, mystery,
+                o.StartsAt is { } s ? KeepTime(DealTexts.Starts(s, now, zone, culture)) : "", o.ImageUrl, mystery,
                 o.StoreGameId is { } id && owned.Contains((o.Store, id)), new RelayCommand(() => OpenLink(o.OpenUrl.ToString())));
         }
+        // "10:00 PM" stays whole when the Free soon time breaks onto two lines.
+        string KeepTime(string t) => new[] { culture.DateTimeFormat.AMDesignator, culture.DateTimeFormat.PMDesignator }
+            .Where(d => d.Length > 0).Aggregate(t, (x, d) => x.Replace(" " + d, "\u00A0" + d));
         var shown = freeNow.Where(o => Match(o.Store)).OrderBy(o => o.EndsAt ?? DateTimeOffset.MaxValue).Select(Row).ToList();
         Hero = shown.FirstOrDefault();
         MoreFree = shown.Skip(1).ToList();

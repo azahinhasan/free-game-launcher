@@ -24,8 +24,12 @@ public class DealsDiscountTests
         var epic = offers.First(o => o.Store == SourceIds.Epic);
         Assert.Null(epic.StoreGameId);
         Assert.StartsWith("https://cdn1.epicgames.com/", epic.ImageUrl?.ToString());
-        Assert.Contains(offers, o => o.Store == SourceIds.Gog);
+        Assert.Contains(offers, o => o.Store == SourceIds.Gog && o.ImageUrl?.Host == "images.gog-statics.com");
     }
+
+    [Fact] // CheapShark sends some picture links HTML-escaped
+    public void CheapSharkDecodesPictureLinks() => Assert.Equal("https://store.ubisoft.com/x.jpg?sw=197&sh=261",
+        CheapSharkSource.Parse("""[{"dealID":"abc","storeID":"13","title":"T","salePrice":"1.00","normalPrice":"10.00","savings":"90","thumb":"https://store.ubisoft.com/x.jpg?sw=197&amp;sh=261"}]""")[0].ImageUrl?.OriginalString);
 
     [Fact]
     public void CheapSharkSkipsUnknownStoresAndOddIds() => Assert.Empty(CheapSharkSource.Parse("""
