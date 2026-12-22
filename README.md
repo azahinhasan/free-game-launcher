@@ -121,7 +121,7 @@ installable\OFL.txt                            licence of the Space Grotesk font
 
 The number in the file names is the app version. To make a new version, change `<Version>` in [Directory.Build.props](Directory.Build.props) and run the script again. An installer with a higher version updates the installed app in place.
 
-The installer needs [Inno Setup 6](https://jrsoftware.org/isdl.php) on the build PC; without it the script makes only the portable exe and says so. The installer script is [installer/FreeGameLauncher.iss](installer/FreeGameLauncher.iss). It installs for the current user without admin rights (or for all users, if chosen), asks to close a running copy first, and on uninstall removes the startup entry and asks whether to delete the library in `%LocalAppData%\FreeGameLauncher` (the default keeps it).
+The installer needs [Inno Setup 6](https://jrsoftware.org/isdl.php) on the build PC; without it the script makes only the portable exe and says so. The installer script is [setup-script/FreeGameLauncher.iss](setup-script/FreeGameLauncher.iss). It installs for the current user without admin rights (or for all users, if chosen), asks to close a running copy first, and on uninstall removes the startup entry and asks whether to delete the library in `%LocalAppData%\FreeGameLauncher` (the default keeps it).
 
 The exe is about 75 MB because it carries .NET with it. Do not turn on trimming (`PublishTrimmed`); WPF does not support it.
 

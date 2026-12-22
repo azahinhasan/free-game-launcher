@@ -61,7 +61,7 @@ if (-not $iscc) {
     Write-Warning 'Inno Setup 6 not found, so no installer was made. Get it from https://jrsoftware.org/isdl.php and run this again.'
     return
 }
-& $iscc /Q "/DAppVersion=$version" "/DAppExe=$((Resolve-Path "$publish\FreeGameLauncher.exe").Path)" "/DLicense=$((Resolve-Path $license).Path)" installer\FreeGameLauncher.iss
+& $iscc /Q "/DAppVersion=$version" "/DAppExe=$((Resolve-Path "$publish\FreeGameLauncher.exe").Path)" "/DLicense=$((Resolve-Path $license).Path)" setup-script\FreeGameLauncher.iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
 $setup = "installable\FreeGameLauncher-Setup-$version.exe"
 Sign-File $setup

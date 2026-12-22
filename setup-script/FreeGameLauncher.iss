@@ -1,5 +1,5 @@
 ; Inno Setup script for Free Game Launcher. Built by publish.ps1, which passes the version and file paths:
-;   ISCC /DAppVersion=0.1.0 /DAppExe=<published FreeGameLauncher.exe> /DLicense=<OFL.txt> installer\FreeGameLauncher.iss
+;   ISCC /DAppVersion=0.1.0 /DAppExe=<published FreeGameLauncher.exe> /DLicense=<OFL.txt> setup-script\FreeGameLauncher.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
