@@ -1,6 +1,6 @@
 # Free Game Launcher
 
-A Windows desktop app that shows every installed game (Steam, Epic, Ubisoft, GOG and manually added) in one library and starts any of them with one click. If a Steam game belongs to an account that is not signed in, it switches Steam to the right account first.
+A Windows desktop app that shows every installed game (Steam, Epic, Ubisoft, GOG, Battle.net, EA app, Riot, your game folders and manually added) in one library and starts any of them with one click. If a Steam game belongs to an account that is not signed in, it switches Steam to the right account first.
 
 Built with C# / .NET 10 and WPF. Windows only.
 
