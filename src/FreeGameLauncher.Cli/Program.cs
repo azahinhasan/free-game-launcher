@@ -27,6 +27,8 @@ try
         ["sync"] => await Sync(),
         ["list"] => await List(false),
         ["list", "--all"] => await List(true),
+        ["deals", "check"] => await DealsCheck(null),
+        ["deals", "check", "--save", var folder] => await DealsCheck(folder),
         _ => Usage(args.Length == 0),
     };
 }
@@ -59,6 +61,7 @@ int Usage(bool ok)
           play <appid> [account]     start a Steam game, switching account first if needed
           sync                       scan all launchers and update the library
           list [--all]               list the library (--all includes hidden, removed, not installed)
+          deals check [--save <dir>] call each deals source once (--save keeps the replies)
         """);
     return ok ? 0 : 1;
 }
@@ -166,6 +169,30 @@ async Task<int> Sync()
     foreach (var w in summary.Warnings) Console.WriteLine($"warning: {w}");
     Console.WriteLine(summary);
     return 0;
+}
+
+async Task<int> DealsCheck(string? saveTo)
+{
+    var failed = 0;
+    Console.WriteLine($"{"Source",-28} {"Status",-6} {"Bytes",8} {"Items",6}");
+    foreach (var (name, url, file, count) in FreeGameLauncher.Core.Deals.DealsHttp.Checks(FreeGameLauncher.Core.Deals.DealsHttp.WindowsCountry))
+    {
+        try
+        {
+            using var reply = await FreeGameLauncher.Core.Deals.DealsHttp.Client.GetAsync(url, cts.Token);
+            var body = await reply.Content.ReadAsStringAsync(cts.Token);
+            int? items = null;
+            try { using var doc = System.Text.Json.JsonDocument.Parse(body); items = count(doc.RootElement); } catch (Exception) { failed++; }
+            Console.WriteLine($"{name,-28} {(int)reply.StatusCode,-6} {body.Length,8} {(items?.ToString() ?? "bad"),6}");
+            if (saveTo is not null) { Directory.CreateDirectory(saveTo); await File.WriteAllTextAsync(Path.Combine(saveTo, file), body, cts.Token); }
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cts.IsCancellationRequested)
+        {
+            failed++;
+            Console.WriteLine($"{name,-28} failed: {e.Message}");
+        }
+    }
+    return failed == 0 ? 0 : 2;
 }
 
 async Task<int> List(bool all)
