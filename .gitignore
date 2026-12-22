@@ -57,3 +57,6 @@ TestResult.xml
 nunit-*.xml
 plan.md
 plan/
+
+# Built exe from publish.ps1
+installable/
