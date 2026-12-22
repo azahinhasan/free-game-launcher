@@ -32,6 +32,22 @@ dotnet run --project src/FreeGameLauncher.App         # run the app
 dotnet run --project src/FreeGameLauncher.Cli -- doctor   # run a CLI command
 ```
 
+### CLI commands
+
+The CLI (`fgl`) proves each feature without the UI. It uses the same data folder as the app.
+
+| Command | What it does |
+|---|---|
+| `doctor` | Check Steam and the registry |
+| `scan steam` | List installed Steam games and their owner account |
+| `accounts` | List saved Steam accounts (`*` = signed in) |
+| `switch <account>` | Switch Steam to an account (login name, display name or SteamID64). **Closes and restarts Steam** |
+| `play <appid> [account]` | Start a Steam game, switching account first if needed, and track playtime |
+| `sync` | Scan all launchers and update the library |
+| `list [--all]` | List the library (`--all` includes hidden, removed and not installed) |
+
+Example: `dotnet run --project src/FreeGameLauncher.Cli -- scan steam`
+
 ### Hot reload
 
 ```powershell
