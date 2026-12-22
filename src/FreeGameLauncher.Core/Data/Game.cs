@@ -51,7 +51,18 @@ public sealed record GameEdits(
 public sealed record Account(string Source, string SourceAccountId, string LoginName, string DisplayName,
     string? Nickname, string? Colour, DateTime? LastUsed, bool Forgotten)
 {
-    public string Name => string.IsNullOrWhiteSpace(Nickname) ? DisplayName : Nickname;
+    string BaseName => string.IsNullOrWhiteSpace(Nickname) ? DisplayName : Nickname;
+    /// <summary>Set when another saved login shows the same name; Name then adds the login name to tell them apart.</summary>
+    public bool SameNameAsAnother { get; init; }
+    public string Name => SameNameAsAnother ? $"{BaseName} ({LoginName})" : BaseName;
+
+    /// <summary>Marks accounts of one launcher whose names would look the same.</summary>
+    public static List<Account> TellApart(IEnumerable<Account> accounts)
+    {
+        var list = accounts.ToList();
+        var twice = list.GroupBy(a => (a.Source, a.BaseName.ToLowerInvariant())).Where(g => g.Count() > 1).SelectMany(g => g).ToHashSet();
+        return list.Select(a => twice.Contains(a) ? a with { SameNameAsAnother = true } : a).ToList();
+    }
 }
 
 public sealed record Session(long Id, long GameId, string? AccountId, DateTime StartedAt, DateTime? EndedAt, string? Result);

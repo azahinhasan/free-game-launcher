@@ -357,7 +357,7 @@ public sealed class LibraryDb
         while (r.Read())
             list.Add(new Account(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), Str(r, 4), Str(r, 5),
                 r.IsDBNull(6) ? null : FromIso(r.GetString(6)), r.GetBoolean(7)));
-        return list;
+        return Account.TellApart(list);
     });
 
     public Task SetAccountLookAsync(string source, string id, string? nickname, string? colour) => Task.Run(() => Exec(

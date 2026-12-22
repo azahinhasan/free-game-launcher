@@ -17,7 +17,7 @@ namespace FreeGameLauncher.App.ViewModels;
 public sealed partial class SettingsViewModel : ObservableObject
 {
     readonly MainViewModel shell;
-    readonly ListRow folders, removed, sources, accounts;
+    readonly ListRow folders, duplicates, removed, sources, accounts;
     AppSettings S => shell.Settings;
 
     public SettingsViewModel(MainViewModel shell)
@@ -25,6 +25,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         this.shell = shell;
         folders = new ListRow("scanFolders", "Game folders", "For games without a launcher. Every game in these folders is added by itself, now and when new ones appear. Remove a folder to take its games out",
             "No folders yet", headerButton: new("Add folder", Run: () => _ = AddFolderAsync()));
+        duplicates = new ListRow("duplicates", "Same game found twice", "Keep one copy and the others are hidden. Find them again under Hidden in the Library", "No duplicates found");
         removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
         sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
         accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
@@ -90,6 +91,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Toggle("showNotInstalled", "Show games that are not installed", s => s.ShowNotInstalled, (s, v) => s.ShowNotInstalled = v,
                 "Shows games that were installed before"),
             folders,
+            duplicates,
             removed,
             new ButtonRow("clearLibrary", "Clear and scan again", "Takes out every game found by a launcher or game folder, then finds them all again. Games you added yourself stay",
                 new("Clear and scan…", Kind: ButtonKind.Danger, Run: () => _ = ClearAndScanAsync())),
@@ -210,6 +212,16 @@ public sealed partial class SettingsViewModel : ObservableObject
                         Buttons = [new("Scan", Run: () => _ = ScanFoldersAsync()), new("Remove", Run: () => _ = RemoveFolderAsync(f))],
                     });
                 }
+                duplicates.Items.Clear();
+                foreach (var group in Duplicates.Find(shell.Shown.Select(t => t.Game), S.NotDuplicates))
+                {
+                    string Where(Game g) => g.Source == SourceIds.Manual ? "Added .exe" : SourceIds.DisplayName(g.Source);
+                    var buttons = group.Select(g => new DialogButton(group.Count(o => Where(o) == Where(g)) > 1
+                        ? $"Keep {Where(g)} ({Path.GetFileName((g.ExePath ?? g.InstallPath ?? "").TrimEnd('\\'))})" : $"Keep {Where(g)}",
+                        Run: () => _ = KeepOneAsync(g, group))).ToList();
+                    buttons.Add(new("Not the same", Run: () => { S.NotDuplicates.Add(Duplicates.GroupKey(group)); Save(); _ = ReloadListsAsync(); }));
+                    duplicates.Items.Add(new ListItem { Title = group[0].Title, Detail = string.Join(" \u00B7 ", group.Select(Where)), Buttons = buttons });
+                }
                 removed.Items.Clear();
                 foreach (var r in await shell.Db.GetRemovedAsync())
                     removed.Items.Add(new ListItem
@@ -225,6 +237,14 @@ public sealed partial class SettingsViewModel : ObservableObject
                 await ReloadAccountsAsync();
                 break;
         }
+    }
+
+    /// <summary>Hides the other copies (not removed, so Undo and the Hidden filter bring them back).</summary>
+    async Task KeepOneAsync(Game keep, List<Game> group)
+    {
+        var others = group.Where(g => g.Id != keep.Id).Select(g => g.Id).ToHashSet();
+        await shell.SetHiddenAsync(shell.Listed.Where(t => others.Contains(t.Id)).ToList(), true);
+        await ReloadListsAsync();
     }
 
     async Task AddFolderAsync()

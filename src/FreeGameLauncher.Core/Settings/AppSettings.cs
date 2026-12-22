@@ -61,6 +61,8 @@ public sealed class AppSettings
     public int SyncEvery { get; set; }
     public bool ShowNotInstalled { get; set; }
     public List<string> ScanFolders { get; set; } = [];
+    /// <summary>Duplicate groups the user marked "Not the same" (Duplicates.GroupKey).</summary>
+    public List<string> NotDuplicates { get; set; } = [];
 
     // Launchers
     public Dictionary<string, SourceSettings> Sources { get; set; } = [];
