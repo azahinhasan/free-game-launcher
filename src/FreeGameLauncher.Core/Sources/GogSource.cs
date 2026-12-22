@@ -3,7 +3,7 @@ using FreeGameLauncher.Core.Platform;
 namespace FreeGameLauncher.Core.Sources;
 
 /// <summary>GOG: one registry subkey per game; games are started by their exe.</summary>
-public sealed class GogSource(IRegistry registry) : IGameSource
+public sealed class GogSource(IRegistry registry, string? launcherDir = null) : IGameSource
 {
     static readonly string[] Keys = [@"Software\WOW6432Node\GOG.com\Games", @"Software\GOG.com\Games"];
 
@@ -13,7 +13,7 @@ public sealed class GogSource(IRegistry registry) : IGameSource
         Keys.SelectMany(k => registry.GetSubKeyNamesAnyView(Hive.LocalMachine, k).Select(id => (k, id)))
             .DistinctBy(e => e.id);
 
-    public Task<SourceStatus> DetectAsync(CancellationToken ct) => Task.FromResult(new SourceStatus(Entries().Any(), null));
+    public Task<SourceStatus> DetectAsync(CancellationToken ct) => Task.FromResult(launcherDir is { } d ? new SourceStatus(Directory.Exists(d), d) : new SourceStatus(Entries().Any(), null));
 
     public Task<ScanResult> ScanAsync(CancellationToken ct) => Task.Run(() =>
     {

@@ -6,15 +6,19 @@ namespace FreeGameLauncher.Core.Sources;
 /// Launchers whose game lists are private or encrypted (Battle.net protobuf, EA app encrypted files, Riot) but which
 /// register every installed game in Windows' Uninstall keys. Each one reads its own entries from there.
 /// </summary>
-public abstract class UninstallKeySource(IRegistry registry) : IGameSource
+public abstract class UninstallKeySource(IRegistry registry, string? launcherDir) : IGameSource
 {
     public abstract string Id { get; }
+    /// <summary>The launcher folder the user chose in Settings, or null to find it automatically.</summary>
+    protected string? LauncherDir => launcherDir;
     protected abstract bool IsLauncher(UninstallEntry e);
     /// <summary>The game for an entry, or null when the entry is not a game of this launcher.</summary>
     protected abstract ScannedGame? ToGame(UninstallEntry e);
 
     public Task<SourceStatus> DetectAsync(CancellationToken ct)
     {
+        // A folder the user chose wins over the registry, e.g. for a launcher that was moved.
+        if (launcherDir is { } d) return Task.FromResult(new SourceStatus(Directory.Exists(d), d));
         var launcher = UninstallEntries.Read(registry).FirstOrDefault(IsLauncher);
         return Task.FromResult(new SourceStatus(launcher is not null, launcher?.Dir));
     }
@@ -32,7 +36,7 @@ public abstract class UninstallKeySource(IRegistry registry) : IGameSource
 }
 
 /// <summary>Battle.net: each game's uninstall command names it with --uid=; games start through battlenet://code.</summary>
-public sealed class BattleNetSource(IRegistry registry) : UninstallKeySource(registry)
+public sealed class BattleNetSource(IRegistry registry, string? launcherDir = null) : UninstallKeySource(registry, launcherDir)
 {
     // Older games launch by a code that differs from their uid; newer ones (e.g. Call of Duty "pinta") use the uid itself.
     static readonly Dictionary<string, string> LaunchCodes = new(StringComparer.OrdinalIgnoreCase)
@@ -54,7 +58,7 @@ public sealed class BattleNetSource(IRegistry registry) : UninstallKeySource(reg
 }
 
 /// <summary>EA app: games installed by EA's installer register a Cleanup.exe uninstaller; they start from their own exe.</summary>
-public sealed class EaSource(IRegistry registry) : UninstallKeySource(registry)
+public sealed class EaSource(IRegistry registry, string? launcherDir = null) : UninstallKeySource(registry, launcherDir)
 {
     public override string Id => SourceIds.Ea;
     protected override bool IsLauncher(UninstallEntry e) => e.Name.Equals("EA app", StringComparison.OrdinalIgnoreCase);
@@ -66,7 +70,7 @@ public sealed class EaSource(IRegistry registry) : UninstallKeySource(registry)
 }
 
 /// <summary>Riot Client: games start with RiotClientServices.exe --launch-product=x --launch-patchline=y.</summary>
-public sealed class RiotSource(IRegistry registry) : UninstallKeySource(registry)
+public sealed class RiotSource(IRegistry registry, string? launcherDir = null) : UninstallKeySource(registry, launcherDir)
 {
     public override string Id => SourceIds.Riot;
     protected override bool IsLauncher(UninstallEntry e) => IsRiot(e) && e.Arg("uninstall-product") is "Riot_Client";
@@ -76,6 +80,7 @@ public sealed class RiotSource(IRegistry registry) : UninstallKeySource(registry
     {
         if (!IsRiot(e) || e.Arg("uninstall-product") is not { } product) return null;
         var client = e.Uninstall.StartsWith('"') ? e.Uninstall[1..e.Uninstall.IndexOf('"', 1)] : e.Uninstall.Split(' ')[0];
+        if (LauncherDir is { } d && Path.Combine(d, "RiotClientServices.exe") is var chosen && File.Exists(chosen)) client = chosen;
         // SourceId "product.patchline" carries both launch arguments.
         return new ScannedGame(Id, $"{product}.{e.Arg("uninstall-patchline") ?? "live"}", e.Name, e.Dir, null, client, null);
     }

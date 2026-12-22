@@ -288,7 +288,8 @@ public sealed partial class SettingsViewModel : ObservableObject
                 : !st.Installed ? "Not found on this PC" : cfg.Path is { Length: > 0 } p ? p : st.InstallPath ?? "Found automatically";
             var synced = cfg.LastSyncAt is { } at ? $"synced {Ago(at)}" : "not synced yet";
             var buttons = new List<DialogButton> { new("Sync", Run: () => _ = SyncSourceAsync(id)) };
-            if (id is SourceIds.Steam or SourceIds.Epic) buttons.Add(new("Change folder", Run: () => _ = ChangeSourceFolderAsync(id)));
+            buttons.Add(new("Change folder", Run: () => _ = ChangeSourceFolderAsync(id)));
+            if (cfg.Path is { Length: > 0 }) buttons.Add(new("Reset", Run: () => _ = ChangeSourceFolderAsync(id, reset: true)));
             list.Add(new ListItem
             {
                 Title = SourceIds.DisplayName(id),
@@ -316,11 +317,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         await ReloadSourcesAsync();
     }
 
-    async Task ChangeSourceFolderAsync(string id)
+    async Task ChangeSourceFolderAsync(string id, bool reset = false)
     {
-        var d = new OpenFolderDialog { Title = id == SourceIds.Steam ? "Choose the Steam folder" : "Choose the Epic Games manifests folder" };
-        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
-        S.Source(id).Path = d.FolderName;
+        if (reset) S.Source(id).Path = null;
+        else
+        {
+            var d = new OpenFolderDialog { Title = id == SourceIds.Epic ? "Choose the Epic Games manifests folder" : $"Choose the {SourceIds.DisplayName(id)} folder" };
+            if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+            S.Source(id).Path = d.FolderName;
+        }
         Save();
         await shell.SyncAsync(id);
         await ReloadSourcesAsync();

@@ -3,14 +3,14 @@ using FreeGameLauncher.Core.Platform;
 namespace FreeGameLauncher.Core.Sources;
 
 /// <summary>Ubisoft Connect: one registry subkey per installed game.</summary>
-public sealed class UbisoftSource(IRegistry registry) : IGameSource
+public sealed class UbisoftSource(IRegistry registry, string? launcherDir = null) : IGameSource
 {
     const string LauncherKey = @"SOFTWARE\WOW6432Node\Ubisoft\Launcher";
     const string InstallsKey = LauncherKey + @"\Installs";
 
     public string Id => SourceIds.Ubisoft;
 
-    string? LauncherDir => registry.GetValueAnyView(Hive.LocalMachine, LauncherKey, "InstallDir") as string;
+    string? LauncherDir => launcherDir ?? registry.GetValueAnyView(Hive.LocalMachine, LauncherKey, "InstallDir") as string;
 
     public Task<SourceStatus> DetectAsync(CancellationToken ct) =>
         Task.FromResult(new SourceStatus(LauncherDir is { } d && Directory.Exists(d), LauncherDir));

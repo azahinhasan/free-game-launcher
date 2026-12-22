@@ -138,6 +138,14 @@ public class SourceTests
         var riot = Assert.Single((await new RiotSource(reg).ScanAsync(default)).Games);
         Assert.Equal((@"H:\Riot\RiotClientServices.exe", "valorant.live"), (riot.LaunchTarget, riot.SourceId));
         Assert.Equal("--launch-product=valorant --launch-patchline=live", RiotSource.LaunchArgs(riot.SourceId));
+
+        // A folder the user chose decides detection, and Riot starts games with the client found there.
+        var riotDir = d.Combine("riot");
+        Directory.CreateDirectory(riotDir);
+        File.WriteAllText(Path.Combine(riotDir, "RiotClientServices.exe"), "");
+        Assert.Equal(Path.Combine(riotDir, "RiotClientServices.exe"), Assert.Single((await new RiotSource(reg, riotDir).ScanAsync(default)).Games).LaunchTarget);
+        Assert.False((await new EaSource(reg, d.Combine("missing")).DetectAsync(default)).Installed);
+        Assert.True((await new GogSource(reg, riotDir).DetectAsync(default)).Installed);
     }
 
     [Fact]
