@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FreeGameLauncher.App/FreeGameLauncher.App.csproj" />
+    <Project Path="src/FreeGameLauncher.Cli/FreeGameLauncher.Cli.csproj" />
+    <Project Path="src/FreeGameLauncher.Core/FreeGameLauncher.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FreeGameLauncher.Tests/FreeGameLauncher.Tests.csproj" />
+  </Folder>
+</Solution>
