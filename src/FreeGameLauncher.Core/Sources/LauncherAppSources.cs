@@ -35,9 +35,30 @@ public abstract class UninstallKeySource(IRegistry registry, string? launcherDir
     }, ct);
 }
 
-/// <summary>Battle.net: each game's uninstall command names it with --uid=; games start through battlenet://code.</summary>
-public sealed class BattleNetSource(IRegistry registry, string? launcherDir = null) : UninstallKeySource(registry, launcherDir)
+/// <summary>
+/// Battle.net: each game's uninstall command names it with --uid=; games start through battlenet://code.
+/// Its Battle.net.config keeps when each game was last played (no playtime).
+/// </summary>
+public sealed class BattleNetSource(IRegistry registry, string? launcherDir = null, string? configFile = null) : UninstallKeySource(registry, launcherDir)
 {
+    public static string DefaultConfig => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Battle.net", "Battle.net.config");
+    Dictionary<string, DateTime>? lastPlayed;
+
+    /// <summary>uid → last played, from Games.&lt;uid&gt;.LastPlayed (Unix seconds as text). Missing or odd file gives nothing.</summary>
+    public static Dictionary<string, DateTime> ReadLastPlayed(string? file)
+    {
+        var result = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (file is null || !File.Exists(file) || System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))?["Games"] is not System.Text.Json.Nodes.JsonObject games) return result;
+            foreach (var (uid, g) in games)
+                if (g?["LastPlayed"]?.GetValue<string>() is { } s && long.TryParse(s, out var t) && t > 0)
+                    result[uid] = DateTimeOffset.FromUnixTimeSeconds(t).UtcDateTime;
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidOperationException or UnauthorizedAccessException) { }
+        return result;
+    }
+
     // Older games launch by a code that differs from their uid; newer ones (e.g. Call of Duty "pinta") use the uid itself.
     static readonly Dictionary<string, string> LaunchCodes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -53,7 +74,8 @@ public sealed class BattleNetSource(IRegistry registry, string? launcherDir = nu
 
     protected override ScannedGame? ToGame(UninstallEntry e) =>
         IsBlizzard(e) && e.Arg("uid") is { } uid
-            ? new ScannedGame(Id, uid, e.Name, e.Dir, e.IconExe, $"battlenet://{LaunchCode(uid)}", null)
+            ? new ScannedGame(Id, uid, e.Name, e.Dir, e.IconExe, $"battlenet://{LaunchCode(uid)}", null,
+                LastPlayed: (lastPlayed ??= ReadLastPlayed(configFile)).TryGetValue(uid, out var at) ? at : (DateTime?)null)
             : null;
 }
 

@@ -35,7 +35,8 @@ public sealed class SteamSource(SteamInstall steam) : IGameSource
         catch (Exception e) { return ScanResult.Failed($"Could not read Steam library list: {e.Message}"); }
 
         var accounts = SteamAccounts.Read(steam.LoginUsersFile);
-        var played = SteamAccounts.PlayedApps(steam.Path!, accounts);
+        var stats = SteamAccounts.PlayStats(steam.Path!, accounts);
+        var played = stats.ToDictionary(p => p.Key, p => p.Value.Keys.ToHashSet());
         var games = new List<ScannedGame>();
 
         foreach (var lib in libraries)
@@ -61,13 +62,15 @@ public sealed class SteamSource(SteamInstall steam) : IGameSource
                     if (ToolAppIds.Contains(appId) || ToolNames.Any(t => name.StartsWith(t, StringComparison.OrdinalIgnoreCase))) continue;
 
                     var installDir = m.Str("installdir");
+                    var (playtime, lastPlayed) = SteamAccounts.Totals(appId, stats);
                     games.Add(new ScannedGame(
                         SourceIds.Steam, appId, name,
                         installDir is null ? null : Path.Combine(apps, "common", installDir),
                         null,
                         $"steam://rungameid/{appId}",
                         m.Long("SizeOnDisk"),
-                        SteamAccounts.ResolveOwner(appId, m.Str("LastOwner"), accounts, played)));
+                        SteamAccounts.ResolveOwner(appId, m.Str("LastOwner"), accounts, played),
+                        playtime, lastPlayed));
                 }
                 catch (Exception e) { warnings.Add($"Skipped {Path.GetFileName(file)}: {e.Message}"); }
             }

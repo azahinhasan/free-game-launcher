@@ -29,10 +29,11 @@ public sealed record SourceStatus(bool Installed, string? InstallPath, string? M
 /// <summary>
 /// A game as found by a scan, identified by Source + SourceId.
 /// LaunchTarget is a URI (steam://...) or an exe path; DetectedAccount is a source account id (SteamID64) or null.
+/// Playtime and LastPlayed are what the launcher itself recorded, when it keeps them where we can read them.
 /// </summary>
 public sealed record ScannedGame(
     string Source, string SourceId, string Title, string? InstallPath, string? ExePath, string LaunchTarget,
-    long? SizeBytes, string? DetectedAccount = null);
+    long? SizeBytes, string? DetectedAccount = null, TimeSpan? Playtime = null, DateTime? LastPlayed = null);
 
 /// <summary>Completed is false when the scan could not finish (e.g. drive missing); sync must then change nothing.</summary>
 public sealed record ScanResult(IReadOnlyList<ScannedGame> Games, IReadOnlyList<string> Warnings, bool Completed)

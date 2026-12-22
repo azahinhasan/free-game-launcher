@@ -84,6 +84,11 @@ public sealed class LibraryDb
             PRIMARY KEY (game_id, tag_id)
         );
         """,
+        // v2: playtime and last played as the launcher itself recorded them (Steam, Epic, Battle.net).
+        """
+        ALTER TABLE games ADD COLUMN launcher_playtime INTEGER;
+        ALTER TABLE games ADD COLUMN launcher_last_played TEXT;
+        """,
     ];
 
     void Migrate()
@@ -156,8 +161,9 @@ public sealed class LibraryDb
                g.installed, g.detected_account_id, g.first_seen, g.last_seen, g.is_new,
                u.custom_title, u.custom_cover, IFNULL(u.favourite, 0), IFNULL(u.hidden, 0), u.notes, u.account_id,
                u.arguments, u.working_dir, IFNULL(u.run_as_admin, 0), u.process_name,
-               (SELECT IFNULL(SUM(ROUND((julianday(s.ended_at) - julianday(s.started_at)) * 86400)), 0) FROM sessions s WHERE s.game_id = g.id AND s.ended_at IS NOT NULL),
-               (SELECT MAX(s.started_at) FROM sessions s WHERE s.game_id = g.id),
+               -- The launcher's own total already includes time played through this app, so take the larger, never the sum.
+               MAX(IFNULL(g.launcher_playtime, 0), (SELECT IFNULL(SUM(ROUND((julianday(s.ended_at) - julianday(s.started_at)) * 86400)), 0) FROM sessions s WHERE s.game_id = g.id AND s.ended_at IS NOT NULL)),
+               NULLIF(MAX(IFNULL(g.launcher_last_played, ''), IFNULL((SELECT MAX(s.started_at) FROM sessions s WHERE s.game_id = g.id), '')), ''),
                (SELECT group_concat(t.name, char(31)) FROM game_tags gt JOIN tags t ON t.id = gt.tag_id WHERE gt.game_id = g.id),
                EXISTS (SELECT 1 FROM exclusions e WHERE e.source = g.source AND e.source_id = g.source_id)
         FROM games g LEFT JOIN game_user_data u ON u.game_id = g.id
@@ -459,6 +465,13 @@ public sealed class LibraryDb
                 seen.Add(g.SourceId);
                 var excluded = Scalar(c, tx, "SELECT 1 FROM exclusions WHERE source = $s AND source_id = $id", ("$s", source), ("$id", g.SourceId)) is not null;
                 if (excluded) continue;
+                // Launcher playtime is not a change worth counting: it moves every time a game is played.
+                var playtime = g.Playtime is { } pt ? (object)(long)pt.TotalSeconds : null;
+                var lastPlayed = g.LastPlayed is { } lp ? Iso(lp) : null;
+                void WritePlaytime(long id) => Exec(c, tx, """
+                    UPDATE games SET launcher_playtime = $pt, launcher_last_played = $lp
+                    WHERE id = $id AND (launcher_playtime IS NOT $pt OR launcher_last_played IS NOT $lp)
+                    """, ("$pt", playtime), ("$lp", lastPlayed), ("$id", id));
 
                 using var find = Cmd(c, tx, """
                     SELECT id, scanned_title, install_path, exe_path, launch_target, size, installed, detected_account_id
@@ -469,10 +482,10 @@ public sealed class LibraryDb
                 {
                     r.Close();
                     Exec(c, tx, """
-                        INSERT INTO games (source, source_id, scanned_title, install_path, exe_path, launch_target, size, installed, detected_account_id, first_seen, last_seen, is_new)
-                        VALUES ($s, $id, $t, $p, $e, $l, $z, 1, $a, $now, $now, 1)
+                        INSERT INTO games (source, source_id, scanned_title, install_path, exe_path, launch_target, size, installed, detected_account_id, first_seen, last_seen, is_new, launcher_playtime, launcher_last_played)
+                        VALUES ($s, $id, $t, $p, $e, $l, $z, 1, $a, $now, $now, 1, $pt, $lp)
                         """, ("$s", source), ("$id", g.SourceId), ("$t", g.Title), ("$p", g.InstallPath), ("$e", g.ExePath),
-                        ("$l", g.LaunchTarget), ("$z", g.SizeBytes), ("$a", g.DetectedAccount), ("$now", nowIso));
+                        ("$l", g.LaunchTarget), ("$z", g.SizeBytes), ("$a", g.DetectedAccount), ("$now", nowIso), ("$pt", playtime), ("$lp", lastPlayed));
                     added++;
                     continue;
                 }
@@ -480,6 +493,7 @@ public sealed class LibraryDb
                     || (r.IsDBNull(5) ? null : (long?)r.GetInt64(5)) != g.SizeBytes || !r.GetBoolean(6) || Str(r, 7) != g.DetectedAccount;
                 var gameId = r.GetInt64(0);
                 r.Close();
+                WritePlaytime(gameId);
                 // last_seen only moves on real changes, so a second identical sync writes nothing.
                 if (!changed) continue;
                 Exec(c, tx, """

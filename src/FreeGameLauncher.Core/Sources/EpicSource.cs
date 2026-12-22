@@ -35,8 +35,46 @@ public sealed class EpicSource(IRegistry registry, string? manifestDir = null, s
         var completed = true;
         if (File.Exists(journal)) ReadJournal(games, warnings, ref completed, ct);
         if (Directory.Exists(dir)) ReadManifests(games, warnings, ref completed, ct);
-        return new ScanResult(games.DistinctBy(g => g.SourceId).ToList(), warnings, completed);
+        var stats = PlayStats(Path.GetDirectoryName(journal)!);
+        return new ScanResult(games.DistinctBy(g => g.SourceId)
+            .Select(g => stats.TryGetValue(g.SourceId, out var s) ? g with { Playtime = s.Playtime, LastPlayed = s.LastPlayed } : g)
+            .ToList(), warnings, completed);
     }, ct);
+
+    /// <summary>
+    /// The new launcher's own records, by app name: cache\prod\account\*\playtime-cache.json (totalTime in seconds,
+    /// per signed-in account) and last-played.json (account → "namespace:item:app" → time). Missing or odd files give nothing.
+    /// </summary>
+    public static Dictionary<string, (TimeSpan? Playtime, DateTime? LastPlayed)> PlayStats(string eglDir)
+    {
+        var seconds = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var last = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var accounts = Path.Combine(eglDir, "cache", "prod", "account");
+            if (Directory.Exists(accounts))
+                foreach (var file in Directory.EnumerateFiles(accounts, "playtime-cache.json", SearchOption.AllDirectories))
+                    if (JsonNode.Parse(File.ReadAllText(file))?["items"] is JsonArray items)
+                        foreach (var i in items)
+                            if (i?["artifactId"]?.GetValue<string>() is { } app && i["totalTime"]?.GetValue<long>() is { } t)
+                                seconds[app] = seconds.GetValueOrDefault(app) + t;
+
+            var lastFile = Path.Combine(eglDir, "last-played.json");
+            if (File.Exists(lastFile) && JsonNode.Parse(File.ReadAllText(lastFile)) is JsonObject byAccount)
+                foreach (var (_, games) in byAccount)
+                    foreach (var (key, value) in games as JsonObject ?? [])
+                        if (DateTime.TryParse(value?.GetValue<string>(), null, System.Globalization.DateTimeStyles.AdjustToUniversal, out var at))
+                        {
+                            var app = key.Split(':')[^1];
+                            if (!last.TryGetValue(app, out var seen) || at > seen) last[app] = at;
+                        }
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) { }
+
+        return seconds.Keys.Union(last.Keys, StringComparer.OrdinalIgnoreCase).ToDictionary(app => app,
+            app => (seconds.TryGetValue(app, out var s) && s > 0 ? TimeSpan.FromSeconds(s) : (TimeSpan?)null,
+                    last.TryGetValue(app, out var l) ? l : (DateTime?)null), StringComparer.OrdinalIgnoreCase);
+    }
 
     void ReadJournal(List<ScannedGame> games, List<string> warnings, ref bool completed, CancellationToken ct)
     {
