@@ -36,25 +36,29 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
     async Task<string?> FindAsync(Game g)
     {
         if (g.CustomCover is { } custom && File.Exists(custom)) return custom;
-        if (g.Source != SourceIds.Steam) return null; // no free cover source for other launchers without an API key
-        if (steam().CoverPath(g.SourceId) is { } cached) return cached;
-        var file = Path.Combine(AppPaths.Covers, $"steam_{g.SourceId}.jpg");
+        var isSteam = g.Source == SourceIds.Steam;
+        if (isSteam && steam().CoverPath(g.SourceId) is { } cached) return cached;
+        // Source ids can be paths (game folders), so hash them for the file name.
+        var key = isSteam ? $"steam_{g.SourceId}" : $"{g.Source}_{Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(g.SourceId)))[..16]}";
+        var file = Path.Combine(AppPaths.Covers, key + ".jpg");
         if (File.Exists(file)) return file;
-        if (!downloadAllowed() || failed.ContainsKey(g.SourceId)) return null;
+        if (!downloadAllowed() || failed.ContainsKey(key)) return null;
 
         await downloads.WaitAsync();
         try
         {
-            var url = $"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{g.SourceId}/library_600x900.jpg";
-            using var resp = await Http.GetAsync(url);
-            if (!resp.IsSuccessStatusCode) { failed[g.SourceId] = true; return null; }
+            // Other launchers: find the same game on the Steam store by title (no API key) and use its cover.
+            var appId = isSteam ? g.SourceId : CoverSearch.PickMatch(g.Title, await Http.GetStringAsync(CoverSearch.SearchUrl(g.Title)));
+            if (appId is null) { failed[key] = true; return null; }
+            using var resp = await Http.GetAsync($"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900.jpg");
+            if (!resp.IsSuccessStatusCode) { failed[key] = true; return null; }
             Directory.CreateDirectory(AppPaths.Covers);
             var temp = file + ".tmp";
             await File.WriteAllBytesAsync(temp, await resp.Content.ReadAsByteArrayAsync());
             File.Move(temp, file, overwrite: true);
             return file;
         }
-        catch (Exception) { failed[g.SourceId] = true; return null; }
+        catch (Exception e) { Serilog.Log.Debug(e, "Cover download failed for {Title}", g.Title); failed[key] = true; return null; }
         finally { downloads.Release(); }
     }
 

@@ -129,7 +129,8 @@
 
             <TabItem Header="Data and privacy">
                 <StackPanel Margin="12">
-                    <CheckBox Content="Download cover images (Steam)" IsChecked="{Binding S.DownloadCovers}"/>
+                    <CheckBox Content="Download cover images" IsChecked="{Binding S.DownloadCovers}"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="Covers come from Steam. Games from other launchers and folders are matched by title on the Steam store; if none matches, the tile shows the title. You can always set your own cover in Edit."/>
                     <TextBlock Text="Automatic library backup" Style="{StaticResource Label}"/>
                     <StackPanel Orientation="Horizontal">
                         <ComboBox ItemsSource="{Binding BackupOptions}" DisplayMemberPath="Text" SelectedValuePath="Value" SelectedValue="{Binding S.BackupEveryDays}" Width="140"/>
