@@ -76,10 +76,12 @@ public sealed class ListRow(string key, string label, string? help, string empty
 }
 
 /// <summary>A section of Settings: the list on the left, its rows on the right.</summary>
-public sealed partial class SettingsSection(string id, string title, IReadOnlyList<SettingRow> rows) : ObservableObject
+public sealed partial class SettingsSection(string id, string title, IReadOnlyList<SettingRow> rows, object? page = null) : ObservableObject
 {
     public string Id { get; } = id;
     public string Title { get; } = title;
     public IReadOnlyList<SettingRow> Rows { get; } = rows;
+    /// <summary>Not null: the section shows this page (Accounts) in place of its rows.</summary>
+    public object? Page { get; } = page;
     [ObservableProperty] public partial bool IsChecked { get; set; }
 }

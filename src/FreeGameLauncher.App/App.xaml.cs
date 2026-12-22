@@ -125,7 +125,7 @@ public partial class App : Application
         b.Services.AddSingleton<IProcesses, WindowsProcesses>();
         b.Services.AddSingleton(new SettingsService(new SettingsStore(AppPaths.Settings)));
         b.Services.AddSingleton(_ => LibraryDb.Open(AppPaths.Database));
-        b.Services.AddSingleton(sp => FreeGameLauncher.Core.Accounts.LauncherAccountSet.ForThisPc(sp.GetRequiredService<IProcesses>(), AppPaths.Logins));
+        b.Services.AddSingleton(sp => FreeGameLauncher.Core.Accounts.LauncherAccountSet.ForThisPc(sp.GetRequiredService<IProcesses>(), sp.GetRequiredService<IRegistry>(), AppPaths.Logins));
         b.Services.AddSingleton(sp => new SyncEngine(sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IRegistry>(), () => sp.GetRequiredService<SettingsService>().Current,
             sp.GetRequiredService<FreeGameLauncher.Core.Accounts.LauncherAccountSet>()));
         b.Services.AddSingleton(sp => new CoverService(() => sp.GetRequiredService<SyncEngine>().Steam, () => sp.GetRequiredService<SettingsService>().Current.DownloadCovers));
@@ -205,6 +205,13 @@ public partial class App : Application
         if (i >= 0 && i + 1 < args.Length && long.TryParse(args[i + 1], out var id))
         {
             _ = Vm.PlayByIdAsync(id);
+            return;
+        }
+        var j = Array.IndexOf(args, "--switch");
+        if (j >= 0 && j + 2 < args.Length)
+        {
+            _ = Vm.SwitchByIdAsync(args[j + 1], args[j + 2]);
+            if (fromSecondCopy) ShowWindow();
             return;
         }
         if (fromSecondCopy) ShowWindow();
@@ -306,6 +313,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (window is not null) Vm.FinishForgetting(); // forgotten logins whose Undo time had not ended
         watcher?.Dispose();
         hotkey?.Dispose();
         tray?.Dispose();

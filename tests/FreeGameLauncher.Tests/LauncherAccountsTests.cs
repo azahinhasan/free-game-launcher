@@ -91,10 +91,10 @@ public class EpicAccountsTests : IDisposable
         foreach (var f in Directory.GetFiles(Auth)) File.Delete(f);
         File.WriteAllBytes(Path.Combine(Auth, "access-token-prod.dpapi"), Dpapi.Protect(Encoding.UTF8.GetBytes($$"""{"access_token":"t-{{id}}","account_id":"{{id}}"}""")));
         File.WriteAllText(Path.Combine(Auth, "auth.json"), "{\"prod\":{\"account_info\":{\"display_name\":\"" + name + "\"}}}");
-        creds.Write(EpicAccounts.CredentialTarget, new StoredCredential("user", Encoding.UTF8.GetBytes("refresh-" + id)));
+        creds.Write(EpicAccounts.Credential, new StoredCredential("user", Encoding.UTF8.GetBytes("refresh-" + id)));
     }
 
-    string Credential() => Encoding.UTF8.GetString(creds.Read(EpicAccounts.CredentialTarget)!.Secret);
+    string Credential() => Encoding.UTF8.GetString(creds.Read(EpicAccounts.Credential)!.Secret);
 
     [Fact]
     public async Task AddThenSwitchBackAndForth()
@@ -106,7 +106,7 @@ public class EpicAccountsTests : IDisposable
         // Add: Alice is saved, Epic is signed out and opened for the next sign-in.
         await epic.AddAccountAsync();
         Assert.Null(epic.ActiveId());
-        Assert.Null(creds.Read(EpicAccounts.CredentialTarget));
+        Assert.Null(creds.Read(EpicAccounts.Credential));
         Assert.Empty(procs.List("EpicGamesLauncher"));
         Assert.Single(procs.Started);
 
@@ -204,5 +204,126 @@ public class LauncherAccountLaunchTests : IDisposable
         Assert.Equal("com.epicgames.launcher://apps/x", procs.Started.Single().Target);
         // The choice is remembered: next time no question and no switch.
         Assert.Equal("b", (await db.GetGamesAsync()).Single().AccountId);
+    }
+}
+
+public class UbisoftAndRiotAccountsTests : IDisposable
+{
+    readonly TempDir dir = new();
+    readonly FakeProcesses procs = new();
+    readonly FakeCredentials creds = new();
+    public void Dispose() => dir.Dispose();
+
+    const string UserA = "aaaaaaaa-1111-2222-3333-444444444444", UserB = "bbbbbbbb-1111-2222-3333-444444444444";
+
+    [Fact]
+    public void UbisoftLogNamesTheLastUser() =>
+        Assert.Equal(UserB, UbisoftAccounts.LastUserInLog($"INFO AccountStartupUser.cpp (235)  User: {UserA}\nINFO AccountStartupLogin.cpp (321)  User: {UserB.ToUpperInvariant()}\n"));
+
+    [Fact]
+    public async Task UbisoftAddThenSwitchBack()
+    {
+        var data = dir.Combine("Ubisoft Game Launcher");
+        dir.Write("Ubisoft Game Launcher/ConnectSecureStorage.dat", "secret-A");
+        dir.Write("Ubisoft Game Launcher/settings.yaml", "user: A");
+        var log = dir.Write("upc/logs/launcher_log.txt", $"User: {UserA}\n");
+        File.SetLastWriteTimeUtc(log, DateTime.UtcNow.AddMinutes(-5));
+        var ubi = new UbisoftAccounts(procs, creds, data, dir.Combine("upc"), dir.Combine("saved"));
+        Assert.Equal(UserA, ubi.ActiveId());
+
+        await ubi.AddAccountAsync();
+        Assert.Null(ubi.ActiveId());
+        Assert.False(File.Exists(Path.Combine(data, "ConnectSecureStorage.dat")));
+
+        // Ubisoft signs B in and logs it.
+        dir.Write("Ubisoft Game Launcher/ConnectSecureStorage.dat", "secret-B");
+        File.AppendAllText(log, $"User: {UserB}\n");
+        File.SetLastWriteTimeUtc(log, DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal(UserB, ubi.ActiveId());
+
+        await ubi.SwitchAsync(UserA, openLauncher: false);
+        Assert.Equal(UserA, ubi.ActiveId());
+        Assert.Equal("secret-A", File.ReadAllText(Path.Combine(data, "ConnectSecureStorage.dat")));
+        Assert.Equal(2, ubi.Saved().Count);
+    }
+
+    static string Jwt(string sub, string name, string tag)
+    {
+        static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return B64("""{"alg":"none"}""") + "." + B64($$$"""{"sub":"{{{sub}}}","acct":{"game_name":"{{{name}}}","tag_line":"{{{tag}}}"}}""") + ".sig";
+    }
+
+    static string Settings(string sub, string name, string tag) =>
+        $"psl:\n    authorization:\n        riot-client:\n            id_token: \"{Jwt(sub, name, tag)}\"\n            refresh_token: \"r-{sub}\"\n";
+
+    [Fact]
+    public void RiotIdAndName() => Assert.Equal(("p1", "Zahin#EU1"), RiotAccounts.FromSettings(Settings("p1", "Zahin", "EU1")));
+
+    [Fact]
+    public async Task RiotSwitchRestoresFoldersToo()
+    {
+        var client = dir.Combine("Riot Client");
+        dir.Write("Riot Client/Data/RiotGamesPrivateSettings.yaml", Settings("p1", "One", "EU"));
+        dir.Write("Riot Client/Data/Sessions/s1/session.json", "session-1");
+        var riot = new RiotAccounts(procs, creds, client, null, dir.Combine("saved"));
+
+        await riot.AddAccountAsync();
+        Assert.Null(riot.ActiveId());
+        Assert.Empty(Directory.GetFiles(Path.Combine(client, "Data", "Sessions"), "*", SearchOption.AllDirectories));
+
+        dir.Write("Riot Client/Data/RiotGamesPrivateSettings.yaml", Settings("p2", "Two", "EU"));
+        dir.Write("Riot Client/Data/Sessions/s2/session.json", "session-2");
+        Assert.Equal(["One#EU", "Two#EU"], riot.Saved().Select(a => a.Display).Order());
+
+        await riot.SwitchAsync("p1", openLauncher: false);
+        Assert.Equal("p1", riot.ActiveId());
+        Assert.Equal("session-1", File.ReadAllText(Path.Combine(client, "Data", "Sessions", "s1", "session.json")));
+        Assert.False(File.Exists(Path.Combine(client, "Data", "Sessions", "s2", "session.json")));
+    }
+
+    [Fact]
+    public async Task RiotRefusesWhileAGameRuns()
+    {
+        dir.Write("Riot Client/Data/RiotGamesPrivateSettings.yaml", Settings("p1", "One", "EU"));
+        procs.Add("VALORANT-Win64-Shipping", null);
+        var riot = new RiotAccounts(procs, creds, dir.Combine("Riot Client"), null, dir.Combine("saved"));
+        await Assert.ThrowsAsync<SwitchException>(() => riot.AddAccountAsync());
+        Assert.Single(procs.List("VALORANT-Win64-Shipping"));
+        Assert.Equal("p1", riot.ActiveId());
+    }
+}
+
+public class EaAccountsTests : IDisposable
+{
+    readonly TempDir dir = new();
+    public void Dispose() => dir.Dispose();
+
+    [Fact]
+    public async Task AddThenSwitchBack()
+    {
+        var data = dir.Combine("EA Desktop");
+        dir.Write("EA Desktop/cookie.ini", "cookie-A");
+        dir.Write("EA Desktop/user_1111.ini", "user.userid=1111");
+        var procs = new FakeProcesses();
+        procs.Add("EADesktop", null);
+        procs.Add("EABackgroundService", null);
+        var ea = new EaAccounts(procs, new FakeCredentials(), data, null, dir.Combine("saved"));
+        Assert.Equal("1111", ea.ActiveId());
+
+        await ea.AddAccountAsync();
+        Assert.Null(ea.ActiveId());
+        Assert.Empty(procs.List("EADesktop"));
+        Assert.Single(procs.List("EABackgroundService")); // a Windows service: left alone
+
+        // EA signs the second account in: a new cookie and its own user file, written last.
+        dir.Write("EA Desktop/cookie.ini", "cookie-B");
+        var b = dir.Write("EA Desktop/user_2222.ini", "user.userid=2222");
+        File.SetLastWriteTimeUtc(b, DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal("2222", ea.ActiveId());
+
+        await ea.SwitchAsync("1111", openLauncher: false);
+        Assert.Equal("1111", ea.ActiveId()); // user_2222.ini is newer, but the app switched since
+        Assert.Equal("cookie-A", File.ReadAllText(Path.Combine(data, "cookie.ini")));
+        Assert.Equal(2, ea.Saved().Count);
     }
 }

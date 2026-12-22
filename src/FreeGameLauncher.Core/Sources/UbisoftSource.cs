@@ -5,7 +5,7 @@ namespace FreeGameLauncher.Core.Sources;
 /// <summary>Ubisoft Connect: one registry subkey per installed game.</summary>
 public sealed class UbisoftSource(IRegistry registry, string? launcherDir = null) : IGameSource
 {
-    const string LauncherKey = @"SOFTWARE\WOW6432Node\Ubisoft\Launcher";
+    public const string LauncherKey = @"SOFTWARE\WOW6432Node\Ubisoft\Launcher";
     const string InstallsKey = LauncherKey + @"\Installs";
 
     public string Id => SourceIds.Ubisoft;

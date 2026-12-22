@@ -241,7 +241,19 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool IsSignedIn(Account a) => a.Source == SourceIds.Steam ? SteamInstall.ToAccountId(a.SourceAccountId) == ActiveSteamAccount : activeIn.GetValueOrDefault(a.Source) == a.SourceAccountId;
 
-    public string? AccountName(string? id) => id is null ? null : SteamAccounts.Concat(LauncherAccounts).FirstOrDefault(a => a.SourceAccountId == id)?.Name;
+    public string? AccountName(string? id) => id is null ? null : SteamAccounts.Concat(LauncherAccounts).FirstOrDefault(a => a.SourceAccountId == id) is { } a ? NameOf(a) : null;
+
+    /// <summary>The account's name, or "Account 2" when names are hidden. The number stays the same while the list is sorted differently.</summary>
+    public string NameOf(Account a)
+    {
+        if (!settings.Current.HideAccountNames) return a.Name;
+        var i = AccountsOf(a.Source).ToList().FindIndex(o => o.SourceAccountId == a.SourceAccountId);
+        return $"Account {(i < 0 ? 1 : i + 1)}";
+    }
+
+    /// <summary>Accounts whose last switch showed that the saved login no longer works.</summary>
+    readonly HashSet<(string, string)> needsSignIn = [];
+    public bool NeedsSignIn(Account a) => needsSignIn.Contains((a.Source, a.SourceAccountId));
 
     public async Task RefreshAsync()
     {
@@ -258,7 +270,7 @@ public sealed partial class MainViewModel : ObservableObject
             var many = AccountsOf(g.Source).Count > 1;
             var willSwitch = many && g.Account is { } a && (g.Source == SourceIds.Steam ? SteamInstall.ToAccountId(a) != ActiveSteamAccount : activeIn.ContainsKey(g.Source) && activeIn[g.Source] != a);
             var state = launchingId == g.Id && launcher.Current is { IsActive: true } cur ? cur.State : (LaunchState?)null;
-            var ctx = new TileContext(g.Source == SourceIds.Steam || many ? acc?.Name : null, willSwitch, state);
+            var ctx = new TileContext(g.Source == SourceIds.Steam || many ? (acc is null ? null : NameOf(acc)) : null, willSwitch, state);
             if (!tiles.TryGetValue(g.Id, out var t)) tiles[g.Id] = t = new GameTileViewModel(g, covers, 360);
             t.Update(g, ctx);
         }
@@ -462,7 +474,7 @@ public sealed partial class MainViewModel : ObservableObject
         var choices = accounts.Where(a => a.SourceAccountId != exclude).Select(a =>
         {
             var active = IsSignedIn(a);
-            return new DialogChoice(a.Name, active ? "Signed in now" : "Saved login", new DialogButton(active ? "Play" : "Switch and play", a.SourceAccountId, ButtonKind.Primary));
+            return new DialogChoice(NameOf(a), active ? "Signed in now" : "Saved login", new DialogButton(active ? "Play" : "Switch and play", a.SourceAccountId, ButtonKind.Primary));
         }).ToList();
         return await AskAsync(new DialogViewModel { Title = title, Text = text, Choices = choices, Buttons = [new("Cancel")] }) as string;
     }
@@ -478,6 +490,7 @@ public sealed partial class MainViewModel : ObservableObject
             return false;
         }
         var s = settings.Current;
+        var name = NameOf(a);
         using var cts = new CancellationTokenSource();
         launchCts = cts;
         var options = new SwitchOptions
@@ -492,25 +505,31 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (cts.IsCancellationRequested) return;
             if (st == SwitchStage.FinishSignIn)
+            {
+                // Steam asks for the password: its saved login has expired.
+                needsSignIn.Add((a.Source, a.SourceAccountId));
                 Launch.Show("Finish signing in to Steam", "Steam needs your password or Steam Guard code.", null, [cancel, new DialogButton("Show Steam", Kind: ButtonKind.Primary, Run: () => OpenUrl("steam://open/main"))], false);
+            }
             else if (st != SwitchStage.Done)
-                Launch.Show($"Switching to {a.Name}", null, Steps(st, false, a.Name, null), [cancel], false);
+                Launch.Show($"Switching to {name}", null, Steps(st, false, name, null), [cancel], false);
         });
         var ok = false;
         try
         {
             await new SteamAccountSwitcher(sync.Steam, processes, AppPaths.Backups).SwitchAsync(a.SourceAccountId, options, progress, cts.Token);
             await db.TouchAccountAsync(a.Source, a.SourceAccountId);
+            needsSignIn.Remove((a.Source, a.SourceAccountId));
             Launch.Hide();
-            if (!quiet) Toast.Show($"Steam is signed in to {a.Name}");
+            if (!quiet) Toast.Show($"Steam is signed in to {name}");
             ok = true;
         }
         catch (OperationCanceledException) { Launch.Hide(); }
         catch (SwitchException e)
         {
+            if (e.Problem == SwitchProblem.NoSavedLogin) needsSignIn.Add((a.Source, a.SourceAccountId));
             var title = e.Problem switch
             {
-                SwitchProblem.NoSavedLogin => $"{a.Name} needs to sign in once",
+                SwitchProblem.NoSavedLogin => $"{name} needs to sign in once",
                 SwitchProblem.WrongAccount => "Steam signed in to a different account",
                 SwitchProblem.SteamWontClose => "Steam is still open",
                 _ => e.Message,
@@ -522,13 +541,16 @@ public sealed partial class MainViewModel : ObservableObject
         return ok;
     }
 
-    /// <summary>Reads Epic and Battle.net accounts again; refreshes the app only when they changed.</summary>
+    /// <summary>Reads every launcher's accounts again (when you come back to the app); refreshes the app only when they changed.</summary>
     public async Task RefreshLauncherAccountsAsync()
     {
-        var before = string.Join(",", LauncherAccounts.Select(a => a.SourceAccountId)) + "|" + string.Join(",", activeIn.Values);
+        string State(IEnumerable<Account> all, IEnumerable<string?> active) => string.Join(",", all.Select(a => a.SourceAccountId)) + "|" + string.Join(",", active);
+        var before = State(SteamAccounts.Concat(LauncherAccounts), activeIn.Values.Append(ActiveSteamAccount.ToString()));
+        await sync.SyncSteamAccountsAsync();
         await sync.SyncLauncherAccountsAsync();
-        var after = string.Join(",", (await db.GetAccountsAsync()).Where(a => a.Source != SourceIds.Steam).Select(a => a.SourceAccountId))
-            + "|" + string.Join(",", await Task.Run(() => launcherAccounts.All.Where(l => l.IsInstalled).Select(l => l.ActiveId())));
+        var all = await db.GetAccountsAsync();
+        var after = State(all.Where(a => a.Source == SourceIds.Steam).Concat(all.Where(a => a.Source != SourceIds.Steam)),
+            (await Task.Run(() => launcherAccounts.All.Where(l => l.IsInstalled).Select(l => l.ActiveId()).ToList())).Append(sync.Steam.ActiveAccountId.ToString()));
         if (after != before) { await RefreshAsync(); AccountsChanged?.Invoke(); }
     }
 
@@ -541,6 +563,7 @@ public sealed partial class MainViewModel : ObservableObject
     async Task<bool> SwitchLauncherAccountAsync(Account a)
     {
         var launcherName = SourceIds.DisplayName(a.Source);
+        var name = NameOf(a);
         if (launcherAccounts.For(a.Source) is not { } switcher) { ShowProblem($"{launcherName} was not found", "Install it, or check its folder in Settings.", [Close()]); return false; }
         if (launcher.Current?.IsActive == true) { ShowProblem("A game is starting", "Wait for it to start, then switch.", [Close()]); return false; }
         if (await launcher.RunningGameFromAsync(a.Source) is { } running)
@@ -548,17 +571,23 @@ public sealed partial class MainViewModel : ObservableObject
             ShowProblem($"{running} is running", $"Close it first. Switching account closes {launcherName}.", [Close()]);
             return false;
         }
-        Launch.Show($"Switching {launcherName} to {a.Name}", null, Steps(SwitchStage.ClosingSteam, false, a.Name, null, launcherName), [], false);
+        Launch.Show($"Switching {launcherName} to {name}", null, Steps(SwitchStage.ClosingSteam, false, name, null, launcherName), [], false);
         var ok = false;
         try
         {
             await switcher.SwitchAsync(a.SourceAccountId, openLauncher: true);
             await db.TouchAccountAsync(a.Source, a.SourceAccountId);
+            needsSignIn.Remove((a.Source, a.SourceAccountId));
             Launch.Hide();
-            Toast.Show($"{launcherName} is signed in to {a.Name}");
+            Toast.Show($"{launcherName} is signed in to {name}");
             ok = true;
         }
-        catch (SwitchException e) { ShowProblem(e.Message, e.Advice, [Close()]); }
+        catch (SwitchException e)
+        {
+            // No saved login, or the launcher did not take it: the login has expired.
+            if (e.Problem is SwitchProblem.NoSavedLogin or SwitchProblem.WrongAccount) needsSignIn.Add((a.Source, a.SourceAccountId));
+            ShowProblem(e.Message, e.Advice, [Close()]);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
         {
             Serilog.Log.Warning(e, "Switching {Launcher} failed", launcherName);
@@ -568,25 +597,170 @@ public sealed partial class MainViewModel : ObservableObject
         return ok;
     }
 
-    /// <summary>Saves the Epic account signed in now, then signs Epic out so another account can sign in.</summary>
-    public async Task AddEpicAccountAsync()
+    /// <summary>Launchers whose accounts this app can show, in the order of the Accounts page. Only those on this PC.</summary>
+    public IReadOnlyList<string> AccountLaunchers() =>
+        new[] { SourceIds.Steam, SourceIds.Epic, SourceIds.Ea, SourceIds.Riot, SourceIds.Ubisoft, SourceIds.BattleNet }
+            .Where(s => s == SourceIds.Steam ? sync.Steam.IsInstalled : launcherAccounts.For(s) is not null).ToList();
+
+    public static string Badge(string source) => source switch
     {
-        if (launcherAccounts.For(SourceIds.Epic) is not EpicAccounts epic) { await InfoAsync("Epic Games was not found", "Install the Epic Games Launcher first."); return; }
-        if (await launcher.RunningGameFromAsync(SourceIds.Epic) is { } running) { await InfoAsync($"{running} is running", "Close it first. Adding an account closes Epic Games."); return; }
-        if (!await ConfirmAsync("Add an Epic account?",
-                "Epic closes and opens again signed out. Sign in with the other account; it shows here after the next sync.", "Continue",
-                "The account signed in now is saved first, so you can switch back to it. Its sign-in is kept encrypted on this PC only.")) return;
+        SourceIds.Steam => "St", SourceIds.Epic => "Ep", SourceIds.Ea => "EA", SourceIds.Riot => "Ri", SourceIds.Ubisoft => "Ub", SourceIds.BattleNet => "Bn",
+        _ => SourceIds.DisplayName(source)[..2],
+    };
+
+    /// <summary>The 3 steps of Add account, true for each launcher: how it keeps its logins and what to tick.</summary>
+    static string[] AddSteps(string source, string name) => source switch
+    {
+        SourceIds.Steam =>
+        [
+            "Steam opens. In its Steam menu, choose Change Account.",
+            "Choose Add Account, sign in and turn on \u201cRemember password\u201d.",
+            "Come back. The account appears here by itself.",
+        ],
+        SourceIds.BattleNet =>
+        [
+            "Battle.net opens. Log out there; it keeps the account you had.",
+            "Sign in with the other account and turn on \u201cKeep me logged in\u201d.",
+            "Come back. The account appears here by itself.",
+        ],
+        SourceIds.Riot =>
+        [
+            "The Riot Client closes and opens its sign-in page. The account signed in now is saved first.",
+            "Sign in there and tick \u201cStay signed in\u201d, or the app cannot switch to it later.",
+            "Come back. The account appears here by itself.",
+        ],
+        _ =>
+        [
+            $"{name} closes and opens its sign-in page. The account signed in now is saved first.",
+            "Sign in there. If it offers \u201cRemember me\u201d, turn it on.",
+            "Come back. The account appears here by itself.",
+        ],
+    };
+
+    /// <summary>Add account (A4, A5): choose the launcher, unless a card's "+" already did, then 3 steps.</summary>
+    public async Task AddAccountAsync(string? source = null)
+    {
+        var launchers = AccountLaunchers();
+        if (launchers.Count == 0) { await InfoAsync("No launcher found", "Install Steam, Epic Games, the EA app, the Riot Client, Ubisoft Connect or Battle.net first."); return; }
+        while (true)
+        {
+            var chosen = source ?? (launchers.Count == 1 ? launchers[0] : await AskAsync(new DialogViewModel
+            {
+                Title = "Add an account", Text = "Which launcher is it for?",
+                Tiles = launchers.Select(l => new DialogTile(Badge(l), SourceIds.DisplayName(l), $"{AccountsOf(l).Count} saved", l)).ToList(),
+                Buttons = [new("Cancel")],
+            }) as string);
+            if (chosen is null) return;
+            var name = SourceIds.DisplayName(chosen);
+            var steps = AddSteps(chosen, name);
+            var back = source is null && launchers.Count > 1;
+            var answer = await AskAsync(new DialogViewModel
+            {
+                Title = $"Add an account to {name}",
+                Text = string.Join("\n", steps.Select((t, i) => $"{i + 1}. {t}")),
+                Text2 = $"You type your password only in {name}. This app never sees it.",
+                Buttons = [back ? new("Back", "back") : new("Cancel"), new($"Open {name}", "open", ButtonKind.Primary)],
+            });
+            if (answer is "back") continue;
+            if (answer is "open") await OpenToAddAsync(chosen, name);
+            return;
+        }
+    }
+
+    async Task OpenToAddAsync(string source, string name)
+    {
+        if (source == SourceIds.Steam) { OpenUrl("steam://open/main"); return; }
+        if (source == SourceIds.BattleNet) { OpenUrl("battlenet://"); return; }
+        if (launcherAccounts.For(source) is not SavedSignInAccounts switcher) return;
+        if (await launcher.RunningGameFromAsync(source) is { } running) { await InfoAsync($"{running} is running", $"Close it first. Adding an account closes {name}."); return; }
         try
         {
-            await epic.AddAccountAsync();
-            Toast.Show("Sign in to the other account in Epic Games");
+            await switcher.AddAccountAsync();
+            Toast.Show($"Sign in to the other account in {name}");
         }
         catch (SwitchException e) { await InfoAsync(e.Message, e.Advice); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            Serilog.Log.Warning(e, "Adding an Epic account failed");
-            await InfoAsync("Could not add an Epic account", e.Message);
+            Serilog.Log.Warning(e, "Adding a {Launcher} account failed", name);
+            await InfoAsync($"Could not add a {name} account", e.Message);
         }
+    }
+
+    // ---- forget, with Undo ----
+
+    /// <summary>Saved logins to delete once the Undo time is over, or when the app closes.</summary>
+    readonly Dictionary<(string, string), Account> forgetting = [];
+
+    public async Task ForgetAccountAsync(Account a)
+    {
+        var games = AccountGames(a);
+        var what = games is { } n ? $"{SourceIds.DisplayName(a.Source)} \u00B7 {n} {(n == 1 ? "game" : "games")}" : SourceIds.DisplayName(a.Source);
+        var stays = IsSignedIn(a) ? $"You stay signed in to {SourceIds.DisplayName(a.Source)}." : null;
+        if (!await ConfirmAsync($"Forget {NameOf(a)}?",
+                $"{what}. Its saved login is removed from this app. Your games and the account itself are not deleted.", "Forget account", stays, ButtonKind.Danger)) return;
+        var key = (a.Source, a.SourceAccountId);
+        forgetting[key] = a;
+        await db.SetAccountForgottenAsync(a.Source, a.SourceAccountId, true);
+        await RefreshAsync();
+        AccountsChanged?.Invoke();
+        Toast.Show($"{NameOf(a)} forgotten", async () =>
+        {
+            if (!forgetting.Remove(key))
+            {
+                Toast.Show("Its saved login was already removed. Use Add account to sign in to it again.");
+                if (launcherAccounts.For(a.Source) is SavedSignInAccounts) return;
+            }
+            await db.SetAccountForgottenAsync(a.Source, a.SourceAccountId, false);
+            await RefreshAsync();
+            AccountsChanged?.Invoke();
+        });
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        if (forgetting.Remove(key)) DeleteSavedLogin(a);
+    }
+
+    void DeleteSavedLogin(Account a)
+    {
+        try { (launcherAccounts.For(a.Source) as SavedSignInAccounts)?.Forget(a.SourceAccountId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Serilog.Log.Warning(e, "Could not delete a saved login"); }
+    }
+
+    /// <summary>The app is closing: Undo is no longer possible.</summary>
+    public void FinishForgetting()
+    {
+        foreach (var a in forgetting.Values) DeleteSavedLogin(a);
+        forgetting.Clear();
+    }
+
+    /// <summary>Games the app knows belong to the account. Null when it cannot know: only Steam says which account owns a game.</summary>
+    public int? AccountGames(Account a)
+    {
+        var n = Shown.Count(t => t.Game.Source == a.Source && t.Game.Account == a.SourceAccountId);
+        return a.Source == SourceIds.Steam || n > 0 ? n : null;
+    }
+
+    /// <summary>Opens the Library with only the games of this account.</summary>
+    public void ShowAccountGames(Account a)
+    {
+        Search = "";
+        Library.ShowAccount(a.Source, a.SourceAccountId);
+        Navigate(Tab.Library);
+    }
+
+    public void CreateAccountShortcut(Account a)
+    {
+        try
+        {
+            WindowsIntegration.CreateAccountShortcut(a.Source, a.SourceAccountId, $"{SourceIds.DisplayName(a.Source)} - {NameOf(a)}");
+            Toast.Show($"Shortcut for {NameOf(a)} is on the desktop");
+        }
+        catch (Exception e) { Serilog.Log.Warning(e, "Shortcut failed"); Toast.Show("The desktop shortcut could not be made."); }
+    }
+
+    /// <summary>The desktop shortcut of an account: switches to it.</summary>
+    public async Task SwitchByIdAsync(string source, string id)
+    {
+        if (AccountsOf(source).FirstOrDefault(a => a.SourceAccountId == id) is { } a) await SwitchAccountAsync(a);
+        else Toast.Show("That account is no longer saved in this app. Make the shortcut again.");
     }
 
     // ---- actions on games ----

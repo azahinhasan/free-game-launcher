@@ -25,7 +25,7 @@ public sealed partial class LibraryViewModel(MainViewModel shell) : ObservableOb
     GameTileViewModel? anchor;
     double width = 1200;
     string chipKey = "all";
-    string accountKey = ""; // a Steam account under the Steam chip; empty is all accounts
+    string accountKey = ""; // an account under its launcher chip; empty is all accounts
     bool loadingChips;
 
     public MainViewModel Shell => shell;
@@ -96,13 +96,15 @@ public sealed partial class LibraryViewModel(MainViewModel shell) : ObservableOb
         if (chips.All(c => c.Key != chipKey)) chipKey = "all";
 
         var accounts = new List<Chip>();
-        if (chipKey == $"src:{SourceIds.Steam}")
+        if (chipKey.StartsWith("src:"))
         {
-            var steam = shown.Where(t => t.Game.Source == SourceIds.Steam).ToList();
-            foreach (var a in shell.SteamAccounts)
-                if (steam.Count(t => t.Game.Account == a.SourceAccountId) is > 0 and var n) accounts.Add(new($"acc:{a.SourceAccountId}", a.Name, n));
-            // Worth a row only when the games are spread over more than one account.
-            if (accounts.Count > 1) accounts.Insert(0, new("acc:", "All accounts", steam.Count));
+            var src = chipKey[4..];
+            var mine = shown.Where(t => t.Game.Source == src).ToList();
+            foreach (var a in shell.AccountsOf(src))
+                if (mine.Count(t => t.Game.Account == a.SourceAccountId) is var n && (n > 0 || a.SourceAccountId == accountKey))
+                    accounts.Add(new($"acc:{a.SourceAccountId}", shell.NameOf(a), n));
+            // Worth a row only when the games are spread over more than one account, or one was chosen (Show its games).
+            if (accounts.Count > 1 || accountKey.Length > 0 && accounts.Count == 1) accounts.Insert(0, new("acc:", "All accounts", mine.Count));
             else accounts.Clear();
         }
         if (accounts.All(c => c.Key != $"acc:{accountKey}")) accountKey = "";
@@ -112,6 +114,13 @@ public sealed partial class LibraryViewModel(MainViewModel shell) : ObservableOb
         Fill(AccountChips, accounts, () => $"acc:{accountKey}", k => accountKey = k[4..]);
         loadingChips = false;
         OnPropertyChanged(nameof(ShowAccountChips));
+    }
+
+    /// <summary>Accounts page, "Show its games": the launcher's chip, then the account's.</summary>
+    public void ShowAccount(string source, string accountId)
+    {
+        chipKey = $"src:{source}";
+        accountKey = accountId;
     }
 
     void Fill(ObservableCollection<Chip> target, List<Chip> chips, Func<string> current, Action<string> choose)

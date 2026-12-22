@@ -8,10 +8,31 @@
           KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="{Binding Title}">
     <StackPanel>
       <TextBlock Text="{Binding Title}" Style="{StaticResource Heading1Text}" FontSize="24" TextWrapping="Wrap" />
-      <TextBlock Text="{Binding Text}" Style="{StaticResource BodyText}" TextWrapping="Wrap" Margin="0,12,0,0" LineHeight="20"
+      <TextBlock Text="{Binding Text}" Style="{StaticResource BodyText}" TextWrapping="Wrap" Margin="0,12,0,0" LineHeight="22"
                  Visibility="{Binding Text, Converter={x:Static vm:Converters.NotNull}}" />
       <TextBlock Text="{Binding Text2}" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,12,0,0"
                  Visibility="{Binding Text2, Converter={x:Static vm:Converters.NotNull}}" />
+      <ItemsControl ItemsSource="{Binding Tiles}" Focusable="False" Margin="-5,16,-5,0" Visibility="{Binding Tiles.Count, Converter={x:Static vm:Converters.NotZero}}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="{x:Type vm:DialogTile}">
+            <Button Style="{StaticResource RaisedButton}" Height="64" Margin="5" Padding="12,0" HorizontalContentAlignment="Stretch" CommandParameter="{Binding}"
+                    Command="{Binding DataContext.PressTileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    AutomationProperties.Name="{Binding Title}">
+              <Grid Width="200"><!-- the button centres its content: a fixed width keeps it on the left -->
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                <Border Width="32" Height="32" CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Badge}" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Title}" Style="{StaticResource StrongText}" FontSize="15" />
+                  <TextBlock Text="{Binding Detail}" Style="{StaticResource SmallMutedText}" FontWeight="Normal" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
       <ItemsControl ItemsSource="{Binding Choices}" Focusable="False" Margin="0,16,0,0">
         <ItemsControl.ItemTemplate>
           <DataTemplate DataType="{x:Type vm:DialogChoice}">

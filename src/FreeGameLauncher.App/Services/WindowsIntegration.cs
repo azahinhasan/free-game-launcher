@@ -31,9 +31,16 @@ public static class WindowsIntegration
     }
 
     /// <summary>A desktop shortcut that starts the game through Free Game Launcher, including the account switch.</summary>
-    public static string CreateDesktopShortcut(Game game)
+    public static string CreateDesktopShortcut(Game game) =>
+        MakeShortcut(game.Title, $"--play {game.Id}", $"Play {game.Title} with Free Game Launcher", game.ExePath is { } exe && File.Exists(exe) ? exe + ",0" : null);
+
+    /// <summary>A desktop shortcut that switches the launcher to this account.</summary>
+    public static string CreateAccountShortcut(string source, string accountId, string name) =>
+        MakeShortcut(name, $"--switch {source} {accountId}", $"Switch to {name} with Free Game Launcher", null);
+
+    static string MakeShortcut(string title, string args, string description, string? icon)
     {
-        var name = string.Concat(game.Title.Split(Path.GetInvalidFileNameChars())).Trim();
+        var name = string.Concat(title.Split(Path.GetInvalidFileNameChars())).Trim();
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), $"{name}.lnk");
         var shellType = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("Windows Script Host is not available.");
         dynamic shell = Activator.CreateInstance(shellType)!;
@@ -41,10 +48,10 @@ public static class WindowsIntegration
         {
             dynamic link = shell.CreateShortcut(path);
             link.TargetPath = Environment.ProcessPath;
-            link.Arguments = $"--play {game.Id}";
+            link.Arguments = args;
             link.WorkingDirectory = AppContext.BaseDirectory;
-            link.Description = $"Play {game.Title} with Free Game Launcher";
-            if (game.ExePath is { } exe && File.Exists(exe)) link.IconLocation = exe + ",0";
+            link.Description = description;
+            if (icon is not null) link.IconLocation = icon;
             link.Save();
         }
         finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }

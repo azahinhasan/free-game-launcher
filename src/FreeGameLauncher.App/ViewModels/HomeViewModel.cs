@@ -108,9 +108,9 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
         {
             var active = SteamInstall.ToAccountId(a.SourceAccountId) == shell.ActiveSteamAccount;
             // The account name only tells accounts apart, so it shows (on the second line) only when there are several.
-            var detail = shell.SteamAccounts.Count > 1 ? a.Name : active ? "Signed in now" : "Saved login";
+            var detail = shell.SteamAccounts.Count > 1 ? shell.NameOf(a) : active ? "Signed in now" : "Saved login";
             Accounts.Add(new AccountRow("Steam", detail, active, !active && shell.SteamAccounts.Count > 1,
-                new AsyncRelayCommand(() => shell.SwitchSteamAccountAsync(a)), $"Switch Steam to {a.Name}"));
+                new AsyncRelayCommand(() => shell.SwitchSteamAccountAsync(a)), $"Switch Steam to {shell.NameOf(a)}"));
         }
         foreach (var source in SourceIds.All.Where(s => s is not (SourceIds.Steam or SourceIds.Manual)))
         {
@@ -121,8 +121,8 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
                 foreach (var a in accounts)
                 {
                     var active = shell.IsSignedIn(a);
-                    Accounts.Add(new AccountRow(SourceIds.DisplayName(source), a.Name, active, !active,
-                        new AsyncRelayCommand(() => shell.SwitchAccountAsync(a)), $"Switch {SourceIds.DisplayName(source)} to {a.Name}"));
+                    Accounts.Add(new AccountRow(SourceIds.DisplayName(source), shell.NameOf(a), active, !active,
+                        new AsyncRelayCommand(() => shell.SwitchAccountAsync(a)), $"Switch {SourceIds.DisplayName(source)} to {shell.NameOf(a)}"));
                 }
                 continue;
             }

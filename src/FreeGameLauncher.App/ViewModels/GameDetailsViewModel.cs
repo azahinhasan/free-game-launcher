@@ -25,7 +25,7 @@ public sealed partial class GameDetailsViewModel : ObservableObject
         ProcessName = g.ProcessName ?? "";
         WorkingDir = g.WorkingDir ?? "";
         RunAsAdmin = g.RunAsAdmin;
-        AccountOptions = [new Choice(null, g.Source == SourceIds.Steam ? "Found automatically" : "Ask when I play"), .. shell.AccountsOf(g.Source).Select(a => new Choice(a.SourceAccountId, a.Name))];
+        AccountOptions = [new Choice(null, g.Source == SourceIds.Steam ? "Found automatically" : "Ask when I play"), .. shell.AccountsOf(g.Source).Select(a => new Choice(a.SourceAccountId, shell.NameOf(a)))];
         account = AccountOptions.FirstOrDefault(o => (string?)o.Value == g.AccountId) ?? AccountOptions[0];
         loaded = true;
         _ = LoadPlaytimeAsync();

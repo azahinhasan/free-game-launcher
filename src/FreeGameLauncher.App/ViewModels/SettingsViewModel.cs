@@ -20,7 +20,7 @@ namespace FreeGameLauncher.App.ViewModels;
 public sealed partial class SettingsViewModel : ObservableObject
 {
     readonly MainViewModel shell;
-    readonly ListRow folders, duplicates, removed, sources, accounts, otherAccounts;
+    readonly ListRow folders, duplicates, removed, sources;
     readonly ButtonRow updates;
     AppSettings S => shell.Settings;
 
@@ -32,20 +32,16 @@ public sealed partial class SettingsViewModel : ObservableObject
         duplicates = new ListRow("duplicates", "Same game found twice", "Keep one copy and the others are hidden. Find them again under Hidden in the Library", "No duplicates found");
         removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
         sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
-        otherAccounts = new ListRow("otherAccounts", "Epic Games and Battle.net accounts",
-            "Switch the account these launchers sign in to. Epic sign-ins are saved encrypted, on this PC only. Battle.net uses the logins it remembers itself",
-            "No accounts found", footerButton: new("Add Epic account", Run: () => _ = AddEpicAccountAsync()));
-        accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
-            footerButton: new("How to add another account", Run: () => _ = shell.InfoAsync("Add another Steam account",
-                "In Steam, choose Change Account (not Sign out) and sign in with \u201cRemember password\u201d on. The account then shows here after the next sync.")));
+        Accounts = new AccountsViewModel(shell);
         updates = new ButtonRow("updates", "Updates", UpdateHelp(), new("Check for updates", Run: () => _ = CheckUpdatesAsync()));
         Sections = Build();
         shell.SettingsChanged += () => { foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh(); };
-        shell.AccountsChanged += () => _ = ReloadAccountsAsync();
         foreach (var s in Sections) s.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SettingsSection.IsChecked) && s.IsChecked) Current = s; };
     }
 
     public IReadOnlyList<SettingsSection> Sections { get; }
+    /// <summary>The Accounts section has its own page of launcher cards instead of rows.</summary>
+    public AccountsViewModel Accounts { get; }
     [ObservableProperty] public partial SettingsSection? Current { get; set; }
 
     partial void OnCurrentChanged(SettingsSection? value)
@@ -129,10 +125,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 new("Clear and scan…", Kind: ButtonKind.Danger, Run: () => _ = ClearAndScanAsync())),
         ]),
         new("sources", "Launchers", [sources]),
-        new("accounts", "Accounts and launching",
+        new("accounts", "Accounts", [], Accounts),
+        new("launching", "Launching",
         [
-            accounts,
-            otherAccounts,
             Toggle("askBeforeSwitch", "Ask before switching account", s => s.AskBeforeSwitch, (s, v) => s.AskBeforeSwitch = v),
             Pick("gameAlreadyRunning", "If a game is already running", C((AskOrBlock.Ask, "Ask"), (AskOrBlock.Block, "Block")),
                 s => s.GameAlreadyRunning, (s, v) => s.GameAlreadyRunning = (AskOrBlock)v!, "The app never closes a game by itself"),
@@ -239,7 +234,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     IReadOnlyList<Choice> ReturnOptions() =>
     [
         new(AppSettings.NoReturn, "Do not switch back"), new(AppSettings.ReturnToPrevious, "The previous account"),
-        .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, a.Name)),
+        .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, shell.NameOf(a))),
     ];
 
     void RefreshRows() { foreach (var r in Current?.Rows ?? []) r.Refresh(); }
@@ -285,7 +280,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 await ReloadSourcesAsync();
                 break;
             case "accounts":
-                await ReloadAccountsAsync();
+                await Accounts.ReloadAsync();
                 break;
         }
     }
@@ -404,56 +399,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         await ReloadSourcesAsync();
     }
 
-    async Task ReloadAccountsAsync()
-    {
-        var everyone = await shell.Db.GetAccountsAsync(true);
-        var active = shell.Sync.Steam.ActiveAccountId;
-        Fill(accounts, everyone.Where(a => a.Source == SourceIds.Steam), a => SteamInstall.ToAccountId(a.SourceAccountId) == active, false);
-        Fill(otherAccounts, everyone.Where(a => a.Source is SourceIds.Epic or SourceIds.BattleNet), shell.IsSignedIn, true);
-    }
-
-    void Fill(ListRow list, IEnumerable<Account> all, Func<Account, bool> signedIn, bool showLauncher)
-    {
-        list.Items.Clear();
-        foreach (var a in all)
-        {
-            var isActive = signedIn(a);
-            var launcher = showLauncher ? $"{SourceIds.DisplayName(a.Source)} \u00B7 " : "";
-            var used = a.LastUsed is { } t ? $" \u00B7 last used {GameTileViewModel.Ago(t)}" : "";
-            var buttons = new List<DialogButton>();
-            if (a.Forgotten) buttons.Add(new("Show again", Run: () => _ = SetForgottenAsync(a, false)));
-            else
-            {
-                if (!isActive) buttons.Add(new("Switch", Run: () => _ = SwitchAsync(a)));
-                buttons.Add(new("Rename", Run: () => _ = RenameAsync(a)));
-                buttons.Add(new("Forget", Kind: ButtonKind.Danger, Run: () => _ = ForgetAsync(a)));
-            }
-            list.Items.Add(new ListItem
-            {
-                Title = a.Name, Dot = a.Forgotten ? null : isActive ? "active" : "saved",
-                Detail = launcher + (a.Forgotten ? "Forgotten in this app" : (isActive ? "Signed in now" : "Saved login") + used),
-                Buttons = buttons,
-            });
-        }
-    }
-
-    async Task AddEpicAccountAsync()
-    {
-        await shell.AddEpicAccountAsync();
-        await ReloadAccountsAsync();
-    }
-
-    async Task SwitchAsync(Account a)
-    {
-        await shell.SwitchAccountAsync(a);
-        await ReloadAccountsAsync();
-    }
-
+    /// <summary>First run: rename an account in a dialog (the Accounts page renames in place).</summary>
     public static async Task<bool> RenameAccountAsync(MainViewModel shell, Account a)
     {
         var d = new DialogViewModel
         {
-            Title = $"Rename {a.Name}", Text = "Only this app uses the name. Leave it empty to use the name from {SourceIds.DisplayName(a.Source)}.",
+            Title = $"Rename {a.Name}", Text = $"Only this app uses the name. Leave it empty to use the name from {SourceIds.DisplayName(a.Source)}.",
             InputLabel = "Name", Input = a.Nickname ?? "",
             Buttons = [new("Cancel"), new("Save", DialogViewModel.InputResult, ButtonKind.Primary)],
         };
@@ -461,27 +412,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         await shell.Db.SetAccountLookAsync(a.Source, a.SourceAccountId, string.IsNullOrWhiteSpace(name) ? null : name.Trim(), a.Colour);
         await shell.RefreshAsync();
         return true;
-    }
-
-    async Task RenameAsync(Account a)
-    {
-        if (await RenameAccountAsync(shell, a)) await ReloadAccountsAsync();
-    }
-
-    async Task ForgetAsync(Account a)
-    {
-        if (!await shell.ConfirmAsync($"Forget {a.Name}?", a.Source == SourceIds.Epic
-                ? "Its saved sign-in is deleted from this app. This does not sign out of Epic Games." : $"It is removed from this app only. This does not sign out of {SourceIds.DisplayName(a.Source)}.", "Forget",
-                "You can show it again here.", ButtonKind.Danger)) return;
-        if (a.Source == SourceIds.Epic) (shell.AccountSwitchers.For(SourceIds.Epic) as EpicAccounts)?.Forget(a.SourceAccountId);
-        await SetForgottenAsync(a, true);
-    }
-
-    async Task SetForgottenAsync(Account a, bool forgotten)
-    {
-        await shell.Db.SetAccountForgottenAsync(a.Source, a.SourceAccountId, forgotten);
-        await shell.RefreshAsync();
-        await ReloadAccountsAsync();
     }
 
     /// <summary>Switches to another account and back, showing each step in the launch panel.</summary>

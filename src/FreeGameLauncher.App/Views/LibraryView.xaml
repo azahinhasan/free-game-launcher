@@ -37,7 +37,7 @@
         </ItemsControl>
         <!-- Steam accounts, shown under the Steam chip -->
         <DockPanel Visibility="{Binding ShowAccountChips, Converter={x:Static vm:Converters.Vis}}" Margin="0,4,0,0">
-          <TextBlock DockPanel.Dock="Left" Text="Steam account" Style="{StaticResource SmallMutedText}" VerticalAlignment="Top" Margin="0,10,12,0" />
+          <TextBlock DockPanel.Dock="Left" Text="Account" Style="{StaticResource SmallMutedText}" VerticalAlignment="Top" Margin="0,10,12,0" />
           <ItemsControl ItemsSource="{Binding AccountChips}" Focusable="False" AutomationProperties.Name="Steam accounts">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
