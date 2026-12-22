@@ -4,11 +4,11 @@
 
 **All your PC games in one place. It switches to the right Steam account for you.**
 
-[![Latest version](https://img.shields.io/github/v/release/azahinhasan/free-game-launcher?label=version&color=4ade80)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
-[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
-[![License: MIT](https://img.shields.io/github/license/azahinhasan/free-game-launcher)](LICENSE)
+[![Latest version](https://img.shields.io/github/v/release/azahinhasan/free-game-launcher?label=version&labelColor=17211C&color=7FE0A8)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-202D26?labelColor=17211C)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/azahinhasan/free-game-launcher?labelColor=17211C&color=202D26)](LICENSE)
 
-[![Download for Windows](https://img.shields.io/badge/Download-for%20Windows-4ade80?style=for-the-badge)](https://github.com/azahinhasan/free-game-launcher/releases/latest)
+[<img src="docs/images/download.svg" alt="Download for Windows" width="280" height="56">](https://github.com/azahinhasan/free-game-launcher/releases/latest)
 
 </div>
 

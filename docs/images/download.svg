@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="56" viewBox="0 0 280 56" role="img" aria-label="Download for Windows">
+  <title>Download for Windows</title>
+  <!-- The app's primary button: accent #7FE0A8 with #06251A text (Themes/Colors.Dark.xaml) -->
+  <rect x="0.5" y="0.5" width="279" height="55" rx="14" fill="#7FE0A8" stroke="#5FC98C"/>
+  <g fill="none" stroke="#06251A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M38 17v15"/>
+    <path d="M32 26l6 6 6-6"/>
+    <path d="M30 38h16"/>
+  </g>
+  <!-- textLength keeps the width the same whatever font the viewer has -->
+  <text x="60" y="35" textLength="194" lengthAdjust="spacingAndGlyphs" fill="#06251A"
+        font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700">Download for Windows</text>
+</svg>
