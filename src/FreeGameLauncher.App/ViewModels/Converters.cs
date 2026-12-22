@@ -29,4 +29,16 @@ public static class Converters
     /// <summary>A bar of the weekly chart: its share of the height, and the rest above it.</summary>
     public static readonly IValueConverter Stars = new Fn(v => new GridLength(Math.Max(v is double d ? d : 0, 0.0001), GridUnitType.Star));
     public static readonly IValueConverter RestStars = new Fn(v => new GridLength(Math.Max(1 - (v is double d ? d : 0), 0.0001), GridUnitType.Star));
+    /// <summary>A picture from the web (Deals page), decoded small. It downloads in the background; a failed one stays blank.</summary>
+    public static readonly IValueConverter WebImage = new Fn(v =>
+    {
+        if (v is not Uri u) return null;
+        var b = new System.Windows.Media.Imaging.BitmapImage();
+        b.BeginInit();
+        b.UriSource = u;
+        b.DecodePixelWidth = 640;
+        b.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile;
+        b.EndInit();
+        return b;
+    });
 }

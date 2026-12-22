@@ -4,11 +4,14 @@ namespace FreeGameLauncher.Core.Deals;
 
 public enum OfferKind { FreeToKeep, FreeWeekend, FreeAddOn, Discount }
 
-/// <summary>A game offer from one source. Times are UTC; StartsAt in the future means "free soon".</summary>
+/// <summary>
+/// A game offer from one source. Times are UTC; StartsAt in the future means "free soon".
+/// StoreGameId is the store's own id (Steam app id) when the source gives one: "In your library" matches on it, never on the title.
+/// </summary>
 public sealed record GameOffer(
     string Id, string Source, string Store, string Title, OfferKind Kind,
     decimal? OldPrice, decimal? NewPrice, string? Currency, int? PercentOff,
-    DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, Uri OpenUrl, Uri? ImageUrl)
+    DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, Uri OpenUrl, Uri? ImageUrl, string? StoreGameId = null)
 {
     public bool IsNow(DateTimeOffset now) => (StartsAt is null || StartsAt <= now) && !HasEnded(now);
     public bool IsSoon(DateTimeOffset now) => StartsAt > now;

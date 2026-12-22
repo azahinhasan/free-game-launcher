@@ -6,6 +6,7 @@
   <!-- Pages: a ContentControl shows the current view model; one DataTemplate per view model. -->
   <DataTemplate DataType="{x:Type vm:HomeViewModel}"><v:HomeView /></DataTemplate>
   <DataTemplate DataType="{x:Type vm:LibraryViewModel}"><v:LibraryView /></DataTemplate>
+  <DataTemplate DataType="{x:Type vm:DealsViewModel}"><v:DealsView /></DataTemplate>
   <DataTemplate DataType="{x:Type vm:SettingsViewModel}"><v:SettingsView /></DataTemplate>
   <DataTemplate DataType="{x:Type vm:SetupViewModel}"><v:SetupView /></DataTemplate>
   <DataTemplate DataType="{x:Type vm:NoGamesViewModel}"><v:NoGamesView /></DataTemplate>

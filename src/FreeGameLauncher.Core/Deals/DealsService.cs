@@ -4,8 +4,11 @@ using FreeGameLauncher.Core.Data;
 
 namespace FreeGameLauncher.Core.Deals;
 
-/// <summary>What one source last gave: its offers, when it last answered, and the last error (null when the last try worked).</summary>
-public sealed record SourceState(List<GameOffer> Offers, DateTimeOffset? UpdatedAt, string? Error);
+/// <summary>
+/// What one source last gave: its offers, when it last answered, the last error (null when the last try worked),
+/// and, after a "too many requests" reply, the time before which it must not be asked again.
+/// </summary>
+public sealed record SourceState(List<GameOffer> Offers, DateTimeOffset? UpdatedAt, string? Error, DateTimeOffset? RetryAfter = null);
 
 /// <summary>
 /// Fetches the deals sources, keeps the last good results in deals.json, and joins them. The page talks only to this.
@@ -17,7 +20,23 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
 
     readonly string savedFile = Path.Combine(folder, "deals.json");
     readonly string salesFile = Path.Combine(folder, "sales.json");
+    readonly string seenFile = Path.Combine(folder, "deals-seen.json");
+    readonly SemaphoreSlim gate = new(1, 1); // one refresh at a time: each reads and writes deals.json
     DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    public static readonly TimeSpan FreeGamesEvery = TimeSpan.FromHours(6), DiscountsEvery = TimeSpan.FromHours(3), SalesEvery = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// True when a source should be asked again: never asked, or asked longer ago than <paramref name="every"/>.
+    /// For Epic also when a known start or end time has passed since (2 minutes later, so Epic has changed its feed).
+    /// </summary>
+    public static bool IsDue(IReadOnlyDictionary<string, SourceState> saved, string id, TimeSpan every, DateTimeOffset now)
+    {
+        if (saved.GetValueOrDefault(id) is not { } s) return true;
+        if (s.RetryAfter > now) return false;
+        if (s.UpdatedAt is not { } t || now - t >= every) return true;
+        return s.Offers.SelectMany(o => new[] { o.StartsAt, o.EndsAt }).Any(b => b?.AddMinutes(2) is { } due && due > t && due <= now);
+    }
 
     /// <summary>Saved results by source id; empty when nothing is saved or the file is damaged.</summary>
     public Dictionary<string, SourceState> Load()
@@ -29,18 +48,54 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
     /// <summary>Asks Epic and GamerPower once each, saves, and returns every source's state.</summary>
     public async Task<Dictionary<string, SourceState>> RefreshFreeGamesAsync(CancellationToken ct)
     {
-        var saved = Load();
-        await Fetch(saved, EpicFreeGamesSource.Id, DealsHttp.EpicFree, EpicFreeGamesSource.Parse, ct);
-        await Fetch(saved, GamerPowerSource.Id, DealsHttp.GamerPowerGames, GamerPowerSource.Parse, ct);
-        Save(saved);
-        return saved;
+        await gate.WaitAsync(ct);
+        try
+        {
+            var saved = Load();
+            await Fetch(saved, EpicFreeGamesSource.Id, [DealsHttp.EpicFree], EpicFreeGamesSource.Parse, ct);
+            await Fetch(saved, GamerPowerSource.Id, [DealsHttp.GamerPowerGames], GamerPowerSource.Parse, ct);
+            Save(saved);
+            return saved;
+        }
+        finally { gate.Release(); }
     }
 
-    async Task Fetch(Dictionary<string, SourceState> saved, string id, string url, Func<string, List<GameOffer>> parse, CancellationToken ct)
+    /// <summary>Asks Steam (prices for <paramref name="country"/>) and CheapShark, saves, and returns every source's state.</summary>
+    public async Task<Dictionary<string, SourceState>> RefreshDiscountsAsync(string country, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var saved = Load();
+            await Fetch(saved, SteamSpecialsSource.Id, [DealsHttp.SteamSpecials(Uri.EscapeDataString(country))], SteamSpecialsSource.Parse, ct);
+            await Fetch(saved, CheapSharkSource.Id, CheapSharkSource.Urls, CheapSharkSource.Parse, ct);
+            Save(saved);
+            return saved;
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>All pages of one source, or none: a failure keeps the saved offers. A source that asked us to wait is not asked.</summary>
+    async Task Fetch(Dictionary<string, SourceState> saved, string id, IEnumerable<string> urls, Func<string, List<GameOffer>> parse, CancellationToken ct)
     {
         var old = saved.GetValueOrDefault(id);
-        try { saved[id] = new SourceState(parse(await http.GetStringAsync(url, ct)), Now, null); }
-        catch (Exception e) when (IsFetchError(e, ct)) { saved[id] = new SourceState(old?.Offers ?? [], old?.UpdatedAt, e.Message); }
+        if (old?.RetryAfter > Now) return;
+        DateTimeOffset? retryAfter = null;
+        try
+        {
+            var offers = new List<GameOffer>();
+            foreach (var url in urls)
+            {
+                using var reply = await http.GetAsync(url, ct);
+                if (reply.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                    // CheapShark: wait as long as Retry-After says, or the app can be blocked for good. No header: an hour.
+                    retryAfter = Now + (reply.Headers.RetryAfter?.Delta ?? (reply.Headers.RetryAfter?.Date - Now) ?? TimeSpan.FromHours(1));
+                reply.EnsureSuccessStatusCode();
+                offers.AddRange(parse(await reply.Content.ReadAsStringAsync(ct)));
+            }
+            saved[id] = new SourceState(offers, Now, null);
+        }
+        catch (Exception e) when (IsFetchError(e, ct)) { saved[id] = new SourceState(old?.Offers ?? [], old?.UpdatedAt, e.Message, retryAfter); }
     }
 
     /// <summary>
@@ -55,6 +110,37 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
             .DistinctBy(o => (o.Store, Duplicates.TitleKey(o.Title)))
             .OrderBy(o => o.IsSoon(now))
             .ThenBy(o => o.IsSoon(now) ? o.StartsAt : o.EndsAt ?? DateTimeOffset.MaxValue)];
+
+    /// <summary>
+    /// The discounts to show, at least <paramref name="minPercent"/> off: Steam's own first (the user's currency), then CheapShark.
+    /// Same store and title once. Stores take turns, so "All stores" is not only Steam; each keeps its source's order.
+    /// </summary>
+    public static List<GameOffer> Discounts(IReadOnlyDictionary<string, SourceState> saved, DateTimeOffset now, int minPercent) =>
+        [.. new[] { SteamSpecialsSource.Id, CheapSharkSource.Id }
+            .SelectMany(id => saved.GetValueOrDefault(id)?.Offers ?? [])
+            .Where(o => o.Kind == OfferKind.Discount && o.PercentOff >= minPercent && !o.HasEnded(now))
+            .DistinctBy(o => (o.Store, Duplicates.TitleKey(o.Title)))
+            .GroupBy(o => o.Store)
+            .SelectMany(store => store.Select((o, rank) => (o, rank)))
+            .OrderBy(x => x.rank)
+            .Select(x => x.o)];
+
+    // ---- which free games the user has seen (the dot on the Deals tab) ----
+
+    public HashSet<string> Seen()
+    {
+        try { return JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(seenFile)) ?? []; }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>Remembers the free games on offer now as seen. Older ids are dropped, so the file stays small.</summary>
+    public void MarkSeen(IEnumerable<string> current)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(seenFile, JsonSerializer.Serialize(current.Distinct().ToList()));
+    }
+
+    // ---- sale calendar ----
 
     /// <summary>The downloaded calendar if it is good and not older than the built-in one; else the built-in one.</summary>
     public SaleCalendarSource.Calendar Sales()
@@ -71,22 +157,27 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
     /// <summary>Downloads sales.json and keeps it only when it reads correctly. Returns the calendar to show.</summary>
     public async Task<SaleCalendarSource.Calendar> RefreshSalesAsync(CancellationToken ct)
     {
-        var saved = Load();
-        var old = saved.GetValueOrDefault(SaleCalendarSource.Id);
+        await gate.WaitAsync(ct);
         try
         {
-            var text = await http.GetStringAsync(SaleCalendarSource.RawUrl, ct);
-            SaleCalendarSource.Parse(text);
-            Directory.CreateDirectory(folder);
-            await File.WriteAllTextAsync(salesFile, text, ct);
-            saved[SaleCalendarSource.Id] = new SourceState([], Now, null);
+            var saved = Load();
+            var old = saved.GetValueOrDefault(SaleCalendarSource.Id);
+            try
+            {
+                var text = await http.GetStringAsync(SaleCalendarSource.RawUrl, ct);
+                SaleCalendarSource.Parse(text);
+                Directory.CreateDirectory(folder);
+                await File.WriteAllTextAsync(salesFile, text, ct);
+                saved[SaleCalendarSource.Id] = new SourceState([], Now, null);
+            }
+            catch (Exception e) when (IsFetchError(e, ct) || e is FormatException or InvalidDataException)
+            {
+                saved[SaleCalendarSource.Id] = new SourceState([], old?.UpdatedAt, e.Message);
+            }
+            Save(saved);
+            return Sales();
         }
-        catch (Exception e) when (IsFetchError(e, ct) || e is FormatException or InvalidDataException)
-        {
-            saved[SaleCalendarSource.Id] = new SourceState([], old?.UpdatedAt, e.Message);
-        }
-        Save(saved);
-        return Sales();
+        finally { gate.Release(); }
     }
 
     void Save(Dictionary<string, SourceState> saved)

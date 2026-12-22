@@ -15,7 +15,7 @@ using Microsoft.Win32;
 
 namespace FreeGameLauncher.App.ViewModels;
 
-public enum Tab { Home, Library, Settings }
+public enum Tab { Home, Library, Deals, Settings }
 
 /// <summary>An entry of the right-click menu. Null Label is a separator.</summary>
 public sealed record MenuEntry(string? Label, Func<Task>? Run = null)
@@ -51,6 +51,7 @@ public sealed partial class MainViewModel : ObservableObject
         (this.db, this.sync, this.launcher, this.settings, this.covers, this.registry, this.processes, this.launcherAccounts) = (db, sync, launcher, settings, covers, registry, processes, launcherAccounts);
         Home = new HomeViewModel(this);
         Library = new LibraryViewModel(this);
+        Deals = new DealsViewModel(this);
         launcher.StatusChanged += st => Application.Current.Dispatcher.Invoke(() => OnLaunchStatus(st));
         settings.Changed += () =>
         {
@@ -81,6 +82,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public HomeViewModel Home { get; }
     public LibraryViewModel Library { get; }
+    public DealsViewModel Deals { get; }
     public NoGamesViewModel NoGames { get; } = new();
     SettingsViewModel? settingsPage;
 
@@ -89,12 +91,13 @@ public sealed partial class MainViewModel : ObservableObject
     public partial object? Page { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsHome), nameof(IsLibrary), nameof(IsSettings))]
+    [NotifyPropertyChangedFor(nameof(IsHome), nameof(IsLibrary), nameof(IsDeals), nameof(IsSettings))]
     public partial Tab? CurrentTab { get; set; }
 
     public bool ShowTabs => Page is not SetupViewModel;
     public bool IsHome { get => CurrentTab == Tab.Home; set { if (value) Navigate(Tab.Home); } }
     public bool IsLibrary { get => CurrentTab == Tab.Library; set { if (value) Navigate(Tab.Library); } }
+    public bool IsDeals { get => CurrentTab == Tab.Deals; set { if (value) Navigate(Tab.Deals); } }
     public bool IsSettings { get => CurrentTab == Tab.Settings; set { if (value) Navigate(Tab.Settings); } }
 
     public void Navigate(Tab tab, string? settingsSection = null)
@@ -116,6 +119,10 @@ public sealed partial class MainViewModel : ObservableObject
                 Library.ApplyFilter();
                 Page = Library;
                 break;
+            case Tab.Deals:
+                Page = Deals;
+                Deals.OnShown();
+                break;
             default:
                 Page = NoGames;
                 break;
@@ -127,6 +134,13 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (Enum.TryParse<Tab>(tab, out var t)) Navigate(t);
     }
+
+    /// <summary>F5: refreshes the Deals page while it is open, else scans the launchers.</summary>
+    [RelayCommand]
+    Task F5() => Page == Deals ? Deals.Refresh() : SyncNowAsync();
+
+    /// <summary>A game is starting or running from this app (or its account is switching).</summary>
+    public bool IsGameActive => launcher.Current?.IsActive == true;
 
     public void StartSetup() => (CurrentTab, Page) = (null, new SetupViewModel(this));
 
