@@ -504,6 +504,18 @@ public sealed partial class MainViewModel : ObservableObject
         return ok;
     }
 
+    /// <summary>Reads Epic and Battle.net accounts again; refreshes the app only when they changed.</summary>
+    public async Task RefreshLauncherAccountsAsync()
+    {
+        var before = string.Join(",", LauncherAccounts.Select(a => a.SourceAccountId)) + "|" + string.Join(",", activeIn.Values);
+        await sync.SyncLauncherAccountsAsync();
+        var after = string.Join(",", (await db.GetAccountsAsync()).Where(a => a.Source != SourceIds.Steam).Select(a => a.SourceAccountId))
+            + "|" + string.Join(",", await Task.Run(() => launcherAccounts.All.Where(l => l.IsInstalled).Select(l => l.ActiveId())));
+        if (after != before) { await RefreshAsync(); AccountsChanged?.Invoke(); }
+    }
+
+    public event Action? AccountsChanged;
+
     /// <summary>Home, Settings: one Switch for every launcher.</summary>
     public Task<bool> SwitchAccountAsync(Account a) => a.Source == SourceIds.Steam ? SwitchSteamAccountAsync(a) : SwitchLauncherAccountAsync(a);
 

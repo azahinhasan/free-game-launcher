@@ -86,6 +86,8 @@ public partial class App : Application
         MainWindow = window;
         window.Closing += Window_Closing;
         window.StateChanged += Window_StateChanged;
+        // Back from a launcher (a new Epic sign-in, a Battle.net login): show its accounts without waiting for a sync.
+        window.Activated += (_, _) => _ = Vm.RefreshLauncherAccountsAsync();
         window.SourceInitialized += (_, _) =>
         {
             hotkey = new HotkeyService(ShowWindow);

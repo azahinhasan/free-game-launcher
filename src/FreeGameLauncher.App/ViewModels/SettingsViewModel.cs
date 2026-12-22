@@ -39,6 +39,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         updates = new ButtonRow("updates", "Updates", UpdateHelp(), new("Check for updates", Run: () => _ = CheckUpdatesAsync()));
         Sections = Build();
         shell.SettingsChanged += () => { foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh(); };
+        shell.AccountsChanged += () => _ = ReloadAccountsAsync();
         foreach (var s in Sections) s.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SettingsSection.IsChecked) && s.IsChecked) Current = s; };
     }
 

@@ -64,3 +64,4 @@ installable/
 # Code signing certificates never go in git
 *.pfx
 *.p12
+deals-feature
