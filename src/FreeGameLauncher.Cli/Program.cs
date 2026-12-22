@@ -3,6 +3,7 @@ using FreeGameLauncher.Core.Platform;
 using FreeGameLauncher.Core.Steam;
 
 var registry = new WindowsRegistry();
+var processes = new WindowsProcesses();
 var steam = new SteamInstall(registry);
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
@@ -14,8 +15,21 @@ try
         ["doctor"] => Doctor(),
         ["scan", "steam"] => await ScanSteam(),
         ["accounts"] => Accounts(),
+        ["switch", var account] => await Switch(account),
+        ["play", var appId] => await Play(appId, null),
+        ["play", var appId, var account] => await Play(appId, account),
         _ => Usage(args.Length == 0),
     };
+}
+catch (SwitchException e)
+{
+    Console.Error.WriteLine($"Failed: {e.Message}\nNext: {e.Advice}");
+    return 1;
+}
+catch (OperationCanceledException)
+{
+    Console.Error.WriteLine("Cancelled.");
+    return 1;
 }
 catch (Exception e)
 {
@@ -27,9 +41,11 @@ int Usage(bool ok)
 {
     Console.WriteLine("""
         Usage: fgl <command>
-          doctor        check Steam and the registry
-          scan steam    list installed Steam games
-          accounts      list saved Steam accounts
+          doctor                     check Steam and the registry
+          scan steam                 list installed Steam games
+          accounts                   list saved Steam accounts
+          switch <account>           switch Steam to an account (login name, display name or SteamID64)
+          play <appid> [account]     start a Steam game, switching account first if needed
         """);
     return ok ? 0 : 1;
 }
@@ -65,4 +81,53 @@ async Task<int> ScanSteam()
     foreach (var w in r.Warnings) Console.WriteLine($"warning: {w}");
     Console.WriteLine($"{r.Games.Count} games, completed={r.Completed}");
     return r.Completed ? 0 : 2;
+}
+
+SteamAccount FindAccount(string text) =>
+    SteamAccounts.Read(steam.LoginUsersFile).FirstOrDefault(a =>
+        a.SteamId64 == text || a.AccountName.Equals(text, StringComparison.OrdinalIgnoreCase) || a.PersonaName.Equals(text, StringComparison.OrdinalIgnoreCase))
+    ?? throw new SwitchException($"No saved Steam account matches \"{text}\".", "Run \"fgl accounts\" to see the saved accounts.");
+
+async Task SwitchTo(SteamAccount account)
+{
+    var switcher = new SteamAccountSwitcher(steam, processes, Path.Combine(AppPaths.DataDir, "backups"));
+    var options = new SwitchOptions
+    {
+        ConfirmForceClose = () =>
+        {
+            Console.Write("Steam did not close in 30 seconds. Force it to close? [y/N] ");
+            return Task.FromResult(Console.ReadLine()?.Trim().ToLowerInvariant() == "y");
+        },
+    };
+    var progress = new Progress<SwitchStage>(s => Console.WriteLine(s switch
+    {
+        SwitchStage.ClosingSteam => "Closing Steam...",
+        SwitchStage.EditingLogin => "Updating Steam login...",
+        SwitchStage.StartingSteam => "Starting Steam...",
+        SwitchStage.WaitingForSignIn => $"Waiting for {account.AccountName} to sign in...",
+        SwitchStage.FinishSignIn => "Finish signing in to Steam (password or Steam Guard). Press Ctrl+C to cancel.",
+        SwitchStage.Done => $"Signed in as {account.AccountName}.",
+        _ => "Checking...",
+    }));
+    await switcher.SwitchAsync(account.SteamId64, options, progress, cts.Token);
+}
+
+async Task<int> Switch(string text)
+{
+    await SwitchTo(FindAccount(text));
+    return 0;
+}
+
+async Task<int> Play(string appId, string? accountText)
+{
+    var game = (await new SteamSource(steam).ScanAsync(cts.Token)).Games.FirstOrDefault(g => g.SourceId == appId)
+        ?? throw new SwitchException($"Steam game {appId} is not installed.", "Run \"fgl scan steam\" to see installed games.");
+    var ownerId = accountText is not null ? FindAccount(accountText).SteamId64 : game.DetectedAccount;
+    if (ownerId is null)
+        Console.WriteLine("Account unknown: starting with the current account. Pass an account to choose one.");
+    else if (SteamInstall.ToAccountId(ownerId) != steam.ActiveAccountId)
+        await SwitchTo(FindAccount(ownerId));
+    Console.WriteLine($"Starting {game.Title}...");
+    processes.Start(game.LaunchTarget);
+    return 0;
 }

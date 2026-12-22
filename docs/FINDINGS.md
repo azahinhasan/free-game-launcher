@@ -20,3 +20,5 @@ Steam client checked on 2026-12-22 (Windows 11, Steam installed in `C:\Program F
 | Ubisoft registry | 2026-12-22 | Confirmed: `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<gameId>` with `InstallDir` (forward slashes, trailing slash). 6 games found. |
 | GOG registry value names | 2026-12-22 | Not checked: GOG Galaxy is not installed on this PC. Scanner reads `gameName`, `path`, `exe`, `launchCommand`, `workingDir`; tested with fixtures only. |
 | "Ask which account to use on startup" | – | Not checked yet: needs the phase 1 switch test on the real PC. |
+| `loginusers.vdf` round-trip | 2026-12-22 | A copy of the real file edited by `SteamAccountSwitcher.EditLoginUsers` keeps every key and value. Only whitespace changes (one tab between key and value instead of two), which Steam's parser ignores. |
+| Phase 1 switch on the real PC (A → B → A × 5) | – | **Not run yet.** It closes Steam and changes the signed-in account, so it needs the owner at the PC: `fgl switch <account>`, `fgl play <appid>`. Covered by tests with a fake Steam. |
