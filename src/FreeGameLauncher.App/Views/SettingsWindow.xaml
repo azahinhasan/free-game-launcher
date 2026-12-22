@@ -41,7 +41,7 @@
                         <TextBlock Text="Also sync every" Style="{StaticResource Label}"/>
                         <ComboBox ItemsSource="{Binding IntervalOptions}" DisplayMemberPath="Text" SelectedValuePath="Value" SelectedValue="{Binding S.SyncEveryMinutes}" Width="160" HorizontalAlignment="Left"/>
                         <CheckBox Content="Show games that are not installed" IsChecked="{Binding S.ShowNotInstalled}"/>
-                        <TextBlock Text="Folders to scan for manual games" Style="{StaticResource Label}"/>
+                        <TextBlock Text="Game folders: every game inside is added automatically on each sync" Style="{StaticResource Label}"/>
                         <ListBox x:Name="FoldersList" ItemsSource="{Binding Folders}" Height="80"/>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <Button Content="Add folder..." Click="AddFolder_Click"/>

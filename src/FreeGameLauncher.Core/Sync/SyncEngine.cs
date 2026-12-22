@@ -10,6 +10,7 @@ namespace FreeGameLauncher.Core.Sync;
 public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSettings> settings)
 {
     readonly SemaphoreSlim gate = new(1, 1);
+    IReadOnlySet<string> manualExes = new HashSet<string>();
     public event Action<SyncSummary>? Completed;
 
     public SteamInstall Steam => new(registry, settings().Source(SourceIds.Steam).CustomPath);
@@ -20,6 +21,7 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         new EpicSource(settings().Source(SourceIds.Epic).CustomPath),
         new UbisoftSource(registry),
         new GogSource(registry),
+        new FolderSource(settings().ManualScanFolders, manualExes),
     ];
 
     /// <summary>Syncs every enabled source, or only <paramref name="only"/>.</summary>
@@ -29,6 +31,8 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         try
         {
             var s = settings();
+            manualExes = (await db.GetGamesAsync(ct)).Where(g => g.IsManual && g.ExePath is not null)
+                .Select(g => g.ExePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var scans = new List<(string, ScanResult)>();
             var tasks = new List<Task<(string, ScanResult)?>>();
             foreach (var source in AllSources())

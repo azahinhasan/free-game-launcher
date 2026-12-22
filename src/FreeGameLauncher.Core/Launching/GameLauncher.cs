@@ -132,7 +132,7 @@ public sealed class GameLauncher(
     LaunchStatus? Check(Game game)
     {
         if (game.Removed) return new(game, LaunchState.Failed, $"{game.Title} was removed from the library.", "Restore it from the removed games list.");
-        if (game.IsManual || game.Source == SourceIds.Gog)
+        if (SourceIds.StartsExe(game.Source))
         {
             if (game.ExePath is null || !File.Exists(game.ExePath))
                 return new(game, LaunchState.Failed, $"The file for {game.Title} is missing.", "Use Locate to point to the game's .exe.");

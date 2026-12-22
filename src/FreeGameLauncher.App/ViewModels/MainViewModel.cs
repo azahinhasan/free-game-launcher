@@ -380,9 +380,9 @@ public sealed partial class MainViewModel : ObservableObject
     void Uninstall()
     {
         if (Details?.Game is not { } g) return;
-        if (g.IsManual)
+        if (g.IsManual || g.Source == SourceIds.Folder)
         {
-            Dialogs.Info($"{g.Title} was added by hand, so it has no launcher to uninstall it.\n\nUse the game's own uninstaller, then Remove it from Free Game Launcher.");
+            Dialogs.Info($"{g.Title} was not installed by a launcher, so it has no launcher to uninstall it.\n\nUse the game's own uninstaller, then Remove it from Free Game Launcher.");
             return;
         }
         if (!Dialogs.Confirm($"Uninstall {g.Title} through {SourceIds.DisplayName(g.Source)}?\n\nThis deletes the game files.")) return;

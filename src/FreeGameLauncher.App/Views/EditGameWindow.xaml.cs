@@ -38,7 +38,7 @@ public partial class EditGameWindow : Window
         w.AccountBox.SelectedItem = choices.FirstOrDefault(c => c.Id == game.AccountId) ?? choices[0];
 
         // Only exe-started games use exe, working folder and administrator; launcher links ignore them.
-        var exeStarted = game.IsManual || game.Source == SourceIds.Gog;
+        var exeStarted = SourceIds.StartsExe(game.Source);
         w.ExePanel.Visibility = game.IsManual ? Visibility.Visible : Visibility.Collapsed;
         w.ExeOnlyPanel.Visibility = exeStarted ? Visibility.Visible : Visibility.Collapsed;
         w.ExeBox.Text = game.ExePath ?? "";
