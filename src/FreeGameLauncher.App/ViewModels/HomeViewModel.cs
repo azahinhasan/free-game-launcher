@@ -112,9 +112,21 @@ public sealed partial class HomeViewModel(MainViewModel shell) : ObservableObjec
             Accounts.Add(new AccountRow("Steam", detail, active, !active && shell.SteamAccounts.Count > 1,
                 new AsyncRelayCommand(() => shell.SwitchSteamAccountAsync(a)), $"Switch Steam to {a.Name}"));
         }
-        // Other launchers have one account each; we only know they are there and how many games they have.
         foreach (var source in SourceIds.All.Where(s => s is not (SourceIds.Steam or SourceIds.Manual)))
         {
+            // Epic and Battle.net: every saved account, with Switch, once there are two.
+            var accounts = shell.AccountsOf(source);
+            if (accounts.Count > 1)
+            {
+                foreach (var a in accounts)
+                {
+                    var active = shell.IsSignedIn(a);
+                    Accounts.Add(new AccountRow(SourceIds.DisplayName(source), a.Name, active, !active,
+                        new AsyncRelayCommand(() => shell.SwitchAccountAsync(a)), $"Switch {SourceIds.DisplayName(source)} to {a.Name}"));
+                }
+                continue;
+            }
+            // Other launchers: we only know they are there and how many games they have.
             var n = shell.Shown.Count(t => t.Game.Source == source);
             if (n > 0) Accounts.Add(new AccountRow(SourceIds.DisplayName(source), $"{n} {(n == 1 ? "game" : "games")}", false, false, null));
         }

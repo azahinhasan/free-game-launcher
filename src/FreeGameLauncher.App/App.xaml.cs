@@ -122,12 +122,15 @@ public partial class App : Application
         b.Services.AddSingleton<IProcesses, WindowsProcesses>();
         b.Services.AddSingleton(new SettingsService(new SettingsStore(AppPaths.Settings)));
         b.Services.AddSingleton(_ => LibraryDb.Open(AppPaths.Database));
-        b.Services.AddSingleton(sp => new SyncEngine(sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IRegistry>(), () => sp.GetRequiredService<SettingsService>().Current));
+        b.Services.AddSingleton(sp => FreeGameLauncher.Core.Accounts.LauncherAccountSet.ForThisPc(sp.GetRequiredService<IProcesses>(), AppPaths.Logins));
+        b.Services.AddSingleton(sp => new SyncEngine(sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IRegistry>(), () => sp.GetRequiredService<SettingsService>().Current,
+            sp.GetRequiredService<FreeGameLauncher.Core.Accounts.LauncherAccountSet>()));
         b.Services.AddSingleton(sp => new CoverService(() => sp.GetRequiredService<SyncEngine>().Steam, () => sp.GetRequiredService<SettingsService>().Current.DownloadCovers));
         b.Services.AddSingleton(sp => new GameLauncher(
             sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IProcesses>(), sp.GetRequiredService<IRegistry>(),
             () => sp.GetRequiredService<SettingsService>().Current, () => sp.GetRequiredService<SyncEngine>().Steam,
-            new DialogPrompts(() => sp.GetRequiredService<MainViewModel>()), AppPaths.Backups));
+            new DialogPrompts(() => sp.GetRequiredService<MainViewModel>()), AppPaths.Backups,
+            launcherAccounts: sp.GetRequiredService<FreeGameLauncher.Core.Accounts.LauncherAccountSet>()));
         b.Services.AddSingleton<MainViewModel>();
         var h = b.Build();
         h.Services.GetRequiredService<LibraryDb>(); // open and migrate now, so a broken database fails startup clearly

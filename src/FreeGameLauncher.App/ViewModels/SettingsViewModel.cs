@@ -3,6 +3,7 @@ using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using FreeGameLauncher.App.Services;
 using FreeGameLauncher.Core;
+using FreeGameLauncher.Core.Accounts;
 using FreeGameLauncher.Core.Data;
 using FreeGameLauncher.Core.Settings;
 using FreeGameLauncher.Core.Steam;
@@ -17,7 +18,7 @@ namespace FreeGameLauncher.App.ViewModels;
 public sealed partial class SettingsViewModel : ObservableObject
 {
     readonly MainViewModel shell;
-    readonly ListRow folders, duplicates, removed, sources, accounts;
+    readonly ListRow folders, duplicates, removed, sources, accounts, otherAccounts;
     readonly ButtonRow updates;
     AppSettings S => shell.Settings;
 
@@ -29,6 +30,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         duplicates = new ListRow("duplicates", "Same game found twice", "Keep one copy and the others are hidden. Find them again under Hidden in the Library", "No duplicates found");
         removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
         sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
+        otherAccounts = new ListRow("otherAccounts", "Epic Games and Battle.net accounts",
+            "Switch the account these launchers sign in to. Epic sign-ins are saved encrypted, on this PC only. Battle.net uses the logins it remembers itself",
+            "No accounts found", footerButton: new("Add Epic account", Run: () => _ = AddEpicAccountAsync()));
         accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
             footerButton: new("How to add another account", Run: () => _ = shell.InfoAsync("Add another Steam account",
                 "In Steam, choose Change Account (not Sign out) and sign in with \u201cRemember password\u201d on. The account then shows here after the next sync.")));
@@ -102,6 +106,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         new("accounts", "Accounts and launching",
         [
             accounts,
+            otherAccounts,
             Toggle("askBeforeSwitch", "Ask before switching account", s => s.AskBeforeSwitch, (s, v) => s.AskBeforeSwitch = v),
             Pick("gameAlreadyRunning", "If a game is already running", C((AskOrBlock.Ask, "Ask"), (AskOrBlock.Block, "Block")),
                 s => s.GameAlreadyRunning, (s, v) => s.GameAlreadyRunning = (AskOrBlock)v!, "The app never closes a game by itself"),
@@ -358,12 +363,19 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     async Task ReloadAccountsAsync()
     {
-        var all = (await shell.Db.GetAccountsAsync(true)).Where(a => a.Source == SourceIds.Steam).ToList();
+        var everyone = await shell.Db.GetAccountsAsync(true);
         var active = shell.Sync.Steam.ActiveAccountId;
-        accounts.Items.Clear();
+        Fill(accounts, everyone.Where(a => a.Source == SourceIds.Steam), a => SteamInstall.ToAccountId(a.SourceAccountId) == active, false);
+        Fill(otherAccounts, everyone.Where(a => a.Source is SourceIds.Epic or SourceIds.BattleNet), shell.IsSignedIn, true);
+    }
+
+    void Fill(ListRow list, IEnumerable<Account> all, Func<Account, bool> signedIn, bool showLauncher)
+    {
+        list.Items.Clear();
         foreach (var a in all)
         {
-            var isActive = SteamInstall.ToAccountId(a.SourceAccountId) == active;
+            var isActive = signedIn(a);
+            var launcher = showLauncher ? $"{SourceIds.DisplayName(a.Source)} \u00B7 " : "";
             var used = a.LastUsed is { } t ? $" \u00B7 last used {GameTileViewModel.Ago(t)}" : "";
             var buttons = new List<DialogButton>();
             if (a.Forgotten) buttons.Add(new("Show again", Run: () => _ = SetForgottenAsync(a, false)));
@@ -373,18 +385,24 @@ public sealed partial class SettingsViewModel : ObservableObject
                 buttons.Add(new("Rename", Run: () => _ = RenameAsync(a)));
                 buttons.Add(new("Forget", Kind: ButtonKind.Danger, Run: () => _ = ForgetAsync(a)));
             }
-            accounts.Items.Add(new ListItem
+            list.Items.Add(new ListItem
             {
                 Title = a.Name, Dot = a.Forgotten ? null : isActive ? "active" : "saved",
-                Detail = a.Forgotten ? "Forgotten in this app" : (isActive ? "Signed in now" : "Saved login") + used,
+                Detail = launcher + (a.Forgotten ? "Forgotten in this app" : (isActive ? "Signed in now" : "Saved login") + used),
                 Buttons = buttons,
             });
         }
     }
 
+    async Task AddEpicAccountAsync()
+    {
+        await shell.AddEpicAccountAsync();
+        await ReloadAccountsAsync();
+    }
+
     async Task SwitchAsync(Account a)
     {
-        await shell.SwitchSteamAccountAsync(a);
+        await shell.SwitchAccountAsync(a);
         await ReloadAccountsAsync();
     }
 
@@ -392,7 +410,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var d = new DialogViewModel
         {
-            Title = $"Rename {a.Name}", Text = "Only this app uses the name. Leave it empty to use the Steam name.",
+            Title = $"Rename {a.Name}", Text = "Only this app uses the name. Leave it empty to use the name from {SourceIds.DisplayName(a.Source)}.",
             InputLabel = "Name", Input = a.Nickname ?? "",
             Buttons = [new("Cancel"), new("Save", DialogViewModel.InputResult, ButtonKind.Primary)],
         };
@@ -409,8 +427,10 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     async Task ForgetAsync(Account a)
     {
-        if (!await shell.ConfirmAsync($"Forget {a.Name}?", "It is removed from this app only. This does not sign out of Steam.", "Forget",
+        if (!await shell.ConfirmAsync($"Forget {a.Name}?", a.Source == SourceIds.Epic
+                ? "Its saved sign-in is deleted from this app. This does not sign out of Epic Games." : $"It is removed from this app only. This does not sign out of {SourceIds.DisplayName(a.Source)}.", "Forget",
                 "You can show it again here.", ButtonKind.Danger)) return;
+        if (a.Source == SourceIds.Epic) (shell.AccountSwitchers.For(SourceIds.Epic) as EpicAccounts)?.Forget(a.SourceAccountId);
         await SetForgottenAsync(a, true);
     }
 

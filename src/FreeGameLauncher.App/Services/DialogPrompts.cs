@@ -15,8 +15,8 @@ public sealed class DialogPrompts(Func<MainViewModel> shell) : ILaunchPrompts
             "Your choice is saved for next time. You can change it in the game's details.", accounts));
 
     public Task<bool> ConfirmSwitchAsync(Game game, Account target) =>
-        OnUi(() => shell().ConfirmAsync($"Switch Steam to {target.Name}?",
-            $"Steam closes and starts again with {target.Name}, then {game.Title} starts.", "Switch and play"));
+        OnUi(() => shell().ConfirmAsync($"Switch {Core.SourceIds.DisplayName(target.Source)} to {target.Name}?",
+            $"{Core.SourceIds.DisplayName(target.Source)} closes and starts again with {target.Name}, then {game.Title} starts.", "Switch and play"));
 
     public Task<bool> ConfirmForceCloseSteamAsync() =>
         OnUi(() => shell().AskInPanelAsync("Steam is still open", "It may be saving to the cloud. Wait, or force it to close.", "Wait", "Force close"));

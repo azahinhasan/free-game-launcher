@@ -7,7 +7,7 @@ using FreeGameLauncher.Core.Steam;
 namespace FreeGameLauncher.Core.Sync;
 
 /// <summary>Runs source scans and applies them to the library, one sync at a time.</summary>
-public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSettings> settings)
+public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSettings> settings, Accounts.LauncherAccountSet? launcherAccounts = null)
 {
     readonly SemaphoreSlim gate = new(1, 1);
     IReadOnlySet<string> manualExes = new HashSet<string>();
@@ -51,6 +51,7 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
             WithoutLauncherGames(scans, known.Where(g => g.Installed && g.Source is not (SourceIds.Folder or SourceIds.Manual)).Select(g => g.InstallPath));
 
             await SyncSteamAccountsAsync();
+            await SyncLauncherAccountsAsync();
             var summary = await db.ApplyScansAsync(scans, DateTime.UtcNow);
             Completed?.Invoke(summary);
             return summary;
@@ -83,6 +84,13 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         cfg.LastSyncAt = DateTime.UtcNow;
         cfg.LastSyncResult = $"{result.Games.Count} games" + (result.Warnings.Count > 0 ? $", {result.Warnings.Count} warnings" : "") + (result.Completed ? "" : ", incomplete");
         return (source.Id, result);
+    }
+
+    /// <summary>Accounts of other launchers that the app can switch to (Epic, Battle.net).</summary>
+    public async Task SyncLauncherAccountsAsync()
+    {
+        foreach (var l in launcherAccounts?.All ?? [])
+            if (l.IsInstalled) await db.UpsertAccountsAsync(l.Source, l.Saved().Select(a => (a.Id, a.Login, a.Display)));
     }
 
     public async Task SyncSteamAccountsAsync()

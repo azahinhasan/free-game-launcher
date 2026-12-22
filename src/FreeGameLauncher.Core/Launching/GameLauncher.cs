@@ -50,7 +50,7 @@ sealed class InlineProgress(Action<SwitchStage> report) : IProgress<SwitchStage>
 /// <summary>Starts a game, switching Steam account first if needed, then tracks it until it exits (plan section 8).</summary>
 public sealed class GameLauncher(
     LibraryDb db, IProcesses processes, IRegistry registry, Func<AppSettings> settings, Func<SteamInstall> steamFactory,
-    ILaunchPrompts prompts, string backupDir, LaunchTimings? timings = null)
+    ILaunchPrompts prompts, string backupDir, LaunchTimings? timings = null, Accounts.LauncherAccountSet? launcherAccounts = null)
 {
     readonly LaunchTimings t = timings ?? new LaunchTimings();
     int busy;
@@ -104,7 +104,7 @@ public sealed class GameLauncher(
         {
             var steam = steamFactory();
             var switcher = new SteamAccountSwitcher(steam, processes, backupDir);
-            playAccount = await ChooseSteamAccountAsync(game, accountOverride, steam);
+            playAccount = await ChooseAccountAsync(game, accountOverride);
             if (playAccount is null) return new(game, LaunchState.Cancelled, "Cancelled.");
             var active = steam.ActiveAccountId;
             // Steam closed: switch anyway, or it would start with whatever account it auto-logs in.
@@ -136,6 +136,26 @@ public sealed class GameLauncher(
                 switchingTo = null;
             }
             await db.TouchAccountAsync(SourceIds.Steam, playAccount);
+        }
+        else if (launcherAccounts?.For(game.Source) is { } other
+            && (accountOverride is not null || (await db.GetAccountsAsync()).Count(a => a.Source == game.Source) > 1))
+        {
+            playAccount = await ChooseAccountAsync(game, accountOverride);
+            if (playAccount is null) return new(game, LaunchState.Cancelled, "Cancelled.");
+            if (playAccount != other.ActiveId())
+            {
+                var launcherName = SourceIds.DisplayName(game.Source);
+                var target = (await db.GetAccountsAsync(true)).FirstOrDefault(a => a.Source == game.Source && a.SourceAccountId == playAccount);
+                if (s.AskBeforeSwitch && target is not null && !await prompts.ConfirmSwitchAsync(game, target))
+                    return new(game, LaunchState.Cancelled, "Cancelled.");
+                if (await RunningGameFromAsync(game.Source) is { } running)
+                    return new(game, LaunchState.Failed, $"{running} is running.", $"Close it first. Switching account closes {launcherName}.") { Problem = LaunchProblem.GameRunning };
+                switchingTo = target?.Name ?? playAccount;
+                Report(new(game, LaunchState.SwitchingAccount, $"Switching {launcherName} to {switchingTo}") { Stage = SwitchStage.ClosingSteam, Account = switchingTo });
+                await other.SwitchAsync(playAccount, openLauncher: false, ct);
+                switchingTo = null;
+            }
+            await db.TouchAccountAsync(game.Source, playAccount);
         }
 
         Report(new(game, LaunchState.Starting, $"Starting {game.Title}..."));
@@ -181,16 +201,27 @@ public sealed class GameLauncher(
         registry.GetValue(Hive.CurrentUser, $@"Software\Classes\{scheme}", "URL Protocol") is not null
         || registry.GetValueAnyView(Hive.LocalMachine, $@"SOFTWARE\Classes\{scheme}", "URL Protocol") is not null;
 
-    async Task<string?> ChooseSteamAccountAsync(Game game, string? accountOverride, SteamInstall steam)
+    async Task<string?> ChooseAccountAsync(Game game, string? accountOverride)
     {
         if (accountOverride is not null) return accountOverride;
-        if (game.Account is not null) return game.Account;
-        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == SourceIds.Steam).ToList();
+        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == game.Source).ToList();
+        if (game.Account is { } saved && (game.Source == SourceIds.Steam || accounts.Any(a => a.SourceAccountId == saved))) return saved;
         // Only one account on this PC: nothing to ask.
         if (accounts.Count == 1) return accounts[0].SourceAccountId;
         var chosen = await prompts.ChooseAccountAsync(game, accounts);
         if (chosen is not null) await db.SetAccountAsync(game.Id, chosen);
         return chosen;
+    }
+
+    /// <summary>The title of an installed game from this launcher that is running now, or null. Closing its launcher could stop it.</summary>
+    public async Task<string?> RunningGameFromAsync(string source)
+    {
+        var folders = (await db.GetGamesAsync()).Where(g => g.Source == source && g.Installed && g.InstallPath is { Length: > 3 })
+            .Select(g => (g.Title, Folder: Path.TrimEndingDirectorySeparator(g.InstallPath!) + Path.DirectorySeparatorChar)).ToList();
+        foreach (var p in processes.List())
+            if (p.ExePath is { } exe && folders.FirstOrDefault(f => exe.StartsWith(f.Folder, StringComparison.OrdinalIgnoreCase)) is { Title: { } title })
+                return title;
+        return null;
     }
 
     /// <summary>False when a Steam game is running and the policy is Block. Never closes the game.</summary>
