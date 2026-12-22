@@ -41,6 +41,7 @@ Neither needs anything else installed. Windows 10 or 11, 64-bit.
 
 - Runs in the system tray. Minimising, closing and starting with Windows can each send it to the tray; all of these are in Settings.
 - Light and dark themes, or the same as Windows.
+- Check for updates in Settings, Advanced: the app downloads the newest release from GitHub and installs it.
 - Back up, restore, and move your library to another PC.
 - Your library stays on your PC. The app never stores passwords.
 
