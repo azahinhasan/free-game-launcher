@@ -8,6 +8,12 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- File details Windows shows (Properties, Defender, SmartScreen); an exe without them looks more suspicious -->
+    <Product>Free Game Launcher</Product>
+    <AssemblyTitle>Free Game Launcher</AssemblyTitle>
+    <Description>All your PC games in one place, with automatic Steam account switching</Description>
+    <Company>Ashak Zahin Hasan</Company>
+    <Copyright>Copyright (c) 2026 Ashak Zahin Hasan</Copyright>
   </PropertyGroup>
 
   <ItemGroup>

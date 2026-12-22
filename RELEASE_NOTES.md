@@ -48,4 +48,5 @@ Neither needs anything else installed. Windows 10 or 11, 64-bit.
 
 - EA app, Ubisoft Connect and Riot Client do not keep playtime where the app can read it, so only games started from the app are counted for them.
 - Starting games through Battle.net, EA app, Riot Client and the Xbox app has not been tested on a real PC yet.
-- The app is not code signed yet, so Windows may show "Windows protected your PC" the first time. Choose More info, then Run anyway.
+- The app is not code signed yet. Windows may show "Windows protected your PC" the first time; choose More info, then Run anyway.
+- On PCs where Smart App Control is turned on (Windows Security, App and browser control), Windows blocks apps that are not signed and not yet known to Microsoft, with no option to run them. This release will be blocked there until it is signed.

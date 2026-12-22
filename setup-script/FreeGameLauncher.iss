@@ -1,10 +1,13 @@
-; Inno Setup script for Free Game Launcher. Built by publish.ps1, which passes the version and file paths:
-;   ISCC /DAppVersion=0.1.0 /DAppExe=<published FreeGameLauncher.exe> /DLicense=<OFL.txt> setup-script\FreeGameLauncher.iss
+; Inno Setup script for Free Game Launcher. Built by publish.ps1, which passes the version and paths:
+;   ISCC /DAppVersion=1.0.0 /DAppDir=<folder build> /DLicense=<OFL.txt> setup-script\FreeGameLauncher.iss
+; It installs the normal folder build, not the single-file exe: the single file unpacks its SQLite library into a
+; temp folder at every start, which Smart App Control blocks and antivirus heuristics distrust. With a certificate,
+; publish.ps1 signs every file first and passes /DSign plus /Sfgl=..., which signs this setup and its uninstaller.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
-#ifndef AppExe
-  #define AppExe "..\src\FreeGameLauncher.App\bin\Release\net10.0-windows\win-x64\publish\FreeGameLauncher.exe"
+#ifndef AppDir
+  #define AppDir "..\src\FreeGameLauncher.App\bin\Release\net10.0-windows\win-x64\setup-build"
 #endif
 #ifndef License
   #define License "..\src\FreeGameLauncher.App\Fonts\OFL.txt"
@@ -16,8 +19,16 @@ AppId={{6B1E3F42-9C1D-4D7A-8E1B-2F5A7C3D9E10}
 AppName=Free Game Launcher
 AppVersion={#AppVersion}
 AppVerName=Free Game Launcher {#AppVersion}
-AppPublisher=Free Game Launcher
+AppPublisher=Ashak Zahin Hasan
+AppCopyright=Copyright (c) 2026 Ashak Zahin Hasan
 VersionInfoVersion={#AppVersion}
+VersionInfoProductName=Free Game Launcher
+VersionInfoDescription=Free Game Launcher Setup
+VersionInfoCompany=Ashak Zahin Hasan
+#ifdef Sign
+SignTool=fgl
+SignedUninstaller=yes
+#endif
 ; Installs for the current user without asking for admin rights; the first page offers "all users" instead.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -42,7 +53,7 @@ CloseApplications=yes
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#AppExe}"; DestDir: "{app}"; DestName: "FreeGameLauncher.exe"; Flags: ignoreversion
+Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#License}"; DestDir: "{app}"; DestName: "OFL.txt"; Flags: ignoreversion
 
 [Icons]

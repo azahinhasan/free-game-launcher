@@ -127,14 +127,14 @@ The exe is about 75 MB because it carries .NET with it. Do not turn on trimming 
 
 ### Code signing
 
-Unsigned exes make Windows SmartScreen warn "Windows protected your PC" on other PCs. To sign, you need a code signing certificate from a certificate authority (or a cloud signing service); a self-made certificate does not stop the warning. Then:
+Without a signature, Windows SmartScreen warns "Windows protected your PC" (users can still run the app), and on PCs with **Smart App Control** on, Windows blocks the app with no way around it. Only a code signing certificate from a certificate authority in Microsoft's Trusted Root Program fixes that; a self-made certificate does not, and even a real one builds SmartScreen reputation over a few weeks of downloads. Options: an OV certificate from a certificate authority, or Microsoft's Azure Artifact Signing (open to individual developers in the USA and Canada only). Then:
 
 ```powershell
 .\publish.ps1 -CertThumbprint <sha1 thumbprint>   # certificate in your Windows certificate store, or a token
 $env:FGL_CERT_PASSWORD = '...'; .\publish.ps1 -CertFile C:\keys\code.pfx   # .pfx file
 ```
 
-The script signs the app exe and the installer with SHA-256 and a timestamp, using `signtool.exe` from the Windows SDK. Never commit the certificate; `*.pfx` and `*.p12` are in `.gitignore`.
+The script signs, with SHA-256 and a timestamp, every file of ours that is not already signed (the app, its libraries such as SQLite and Serilog, the portable exe), and Inno Setup signs the installer and the uninstaller, using `signtool.exe` from the Windows SDK. Smart App Control checks every file that runs, so all of them must be signed. The installer installs the normal folder build rather than the single exe, because the single exe unpacks its SQLite library into a temp folder at every start, which Smart App Control blocks and antivirus scanners distrust. Never commit the certificate; `*.pfx` and `*.p12` are in `.gitignore`.
 
 ## Data
 
