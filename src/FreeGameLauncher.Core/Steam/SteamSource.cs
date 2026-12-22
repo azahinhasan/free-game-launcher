@@ -8,7 +8,7 @@ public sealed class SteamSource(SteamInstall steam) : IGameSource
     static readonly string[] ToolNames = ["Steamworks Common Redistributables", "Proton", "Steam Linux Runtime"];
     static readonly HashSet<string> ToolAppIds = ["228980", "1070560", "1391110", "1628350"];
 
-    public string Id => Sources.Steam;
+    public string Id => SourceIds.Steam;
 
     public Task<SourceStatus> DetectAsync(CancellationToken ct) =>
         Task.FromResult(new SourceStatus(steam.IsInstalled, steam.Path));
@@ -62,7 +62,7 @@ public sealed class SteamSource(SteamInstall steam) : IGameSource
 
                     var installDir = m.Str("installdir");
                     games.Add(new ScannedGame(
-                        Sources.Steam, appId, name,
+                        SourceIds.Steam, appId, name,
                         installDir is null ? null : Path.Combine(apps, "common", installDir),
                         null,
                         $"steam://rungameid/{appId}",

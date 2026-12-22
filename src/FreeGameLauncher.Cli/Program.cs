@@ -1,10 +1,14 @@
 using FreeGameLauncher.Core;
+using FreeGameLauncher.Core.Data;
+using FreeGameLauncher.Core.Sync;
 using FreeGameLauncher.Core.Platform;
 using FreeGameLauncher.Core.Steam;
 
 var registry = new WindowsRegistry();
 var processes = new WindowsProcesses();
-var steam = new SteamInstall(registry);
+var settingsStore = new FreeGameLauncher.Core.Settings.SettingsStore(AppPaths.Settings);
+var settings = settingsStore.Load();
+var steam = new SteamInstall(registry, settings.Source(SourceIds.Steam).CustomPath);
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
@@ -18,6 +22,9 @@ try
         ["switch", var account] => await Switch(account),
         ["play", var appId] => await Play(appId, null),
         ["play", var appId, var account] => await Play(appId, account),
+        ["sync"] => await Sync(),
+        ["list"] => await List(false),
+        ["list", "--all"] => await List(true),
         _ => Usage(args.Length == 0),
     };
 }
@@ -46,6 +53,8 @@ int Usage(bool ok)
           accounts                   list saved Steam accounts
           switch <account>           switch Steam to an account (login name, display name or SteamID64)
           play <appid> [account]     start a Steam game, switching account first if needed
+          sync                       scan all launchers and update the library
+          list [--all]               list the library (--all includes hidden, removed, not installed)
         """);
     return ok ? 0 : 1;
 }
@@ -90,7 +99,7 @@ SteamAccount FindAccount(string text) =>
 
 async Task SwitchTo(SteamAccount account)
 {
-    var switcher = new SteamAccountSwitcher(steam, processes, Path.Combine(AppPaths.DataDir, "backups"));
+    var switcher = new SteamAccountSwitcher(steam, processes, AppPaths.Backups);
     var options = new SwitchOptions
     {
         ConfirmForceClose = () =>
@@ -129,5 +138,29 @@ async Task<int> Play(string appId, string? accountText)
         await SwitchTo(FindAccount(ownerId));
     Console.WriteLine($"Starting {game.Title}...");
     processes.Start(game.LaunchTarget);
+    return 0;
+}
+
+async Task<int> Sync()
+{
+    var db = LibraryDb.Open(AppPaths.Database);
+    var summary = await new SyncEngine(db, registry, () => settings).SyncAsync(ct: cts.Token);
+    settingsStore.Save(settings); // per-source last sync result
+    foreach (var w in summary.Warnings) Console.WriteLine($"warning: {w}");
+    Console.WriteLine(summary);
+    return 0;
+}
+
+async Task<int> List(bool all)
+{
+    var db = LibraryDb.Open(AppPaths.Database);
+    var accounts = (await db.GetAccountsAsync(true)).ToDictionary(a => a.SourceAccountId, a => a.Name);
+    foreach (var g in (await db.GetGamesAsync(cts.Token)).Where(g => all || (g.Installed && !g.Hidden && !g.Removed)).OrderBy(g => g.Title))
+    {
+        var flags = string.Join(",", new[] { g.Favourite ? "fav" : null, g.Hidden ? "hidden" : null, g.Removed ? "removed" : null,
+            g.IsNew ? "new" : null, g.FileMissing ? "file missing" : !g.Installed ? "not installed" : null }.OfType<string>());
+        var account = g.Account is { } a ? accounts.GetValueOrDefault(a, a) : g.Source == SourceIds.Steam ? "account unknown" : "";
+        Console.WriteLine($"{g.Id,4} {SourceIds.DisplayName(g.Source),-16} {g.Title,-42} {account,-20} {g.Playtime.TotalHours,6:0.0}h {flags}");
+    }
     return 0;
 }

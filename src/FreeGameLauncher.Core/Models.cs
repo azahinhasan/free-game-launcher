@@ -1,6 +1,6 @@
 namespace FreeGameLauncher.Core;
 
-public static class Sources
+public static class SourceIds
 {
     public const string Steam = "steam", Epic = "epic", Ubisoft = "ubisoft", Gog = "gog", Manual = "manual";
     public static readonly string[] All = [Steam, Epic, Ubisoft, Gog, Manual];
