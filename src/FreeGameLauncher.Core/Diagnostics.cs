@@ -31,14 +31,14 @@ public static partial class Diagnostics
         {
             var st = await s.DetectAsync(default);
             var cfg = settings.Source(s.Id);
-            sb.AppendLine($"{SourceIds.DisplayName(s.Id)}: detected={st.Installed}, enabled={cfg.Enabled?.ToString() ?? "auto"}, custom path={cfg.CustomPath is not null}, last sync={cfg.LastSyncResult ?? "never"}");
+            sb.AppendLine($"{SourceIds.DisplayName(s.Id)}: detected={st.Installed}, enabled={cfg.Enabled?.ToString() ?? "auto"}, custom path={!string.IsNullOrWhiteSpace(cfg.Path)}, last sync={cfg.LastSyncResult ?? "never"}");
         }
         var games = await db.GetGamesAsync();
         var accounts = await db.GetAccountsAsync(true);
         sb.AppendLine();
         sb.AppendLine($"Games: {games.Count} total, {games.Count(g => g.Installed)} installed, {games.Count(g => g.Removed)} removed, {games.Count(g => g.Hidden)} hidden, {games.Count(g => g.Account is null && g.Source == SourceIds.Steam)} Steam games with unknown account");
         sb.AppendLine($"Accounts: {accounts.Count}");
-        sb.AppendLine($"Settings: sync on startup={settings.SyncOnStartup}, watch={settings.WatchForInstalls}, every={settings.SyncEveryMinutes} min, ask before switch={settings.AskBeforeSwitching}, sign-in wait={settings.SignInWaitSeconds}s, return to previous={settings.ReturnToPreviousAccount}, track playtime={settings.TrackPlaytime}");
+        sb.AppendLine($"Settings: sync on start={settings.SyncOnStart}, watch={settings.WatchInstalls}, every={settings.SyncEvery} min, ask before switch={settings.AskBeforeSwitch}, sign-in wait={settings.SignInWait}s, switch back={(settings.ReturnToAccount is AppSettings.NoReturn or AppSettings.ReturnToPrevious ? settings.ReturnToAccount : "an account")}, track playtime={settings.TrackPlaytime}");
 
         var log = Directory.Exists(logDir) ? Directory.GetFiles(logDir, "*.log").Order().LastOrDefault() : null;
         if (log is not null)

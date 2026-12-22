@@ -38,15 +38,20 @@ public sealed class SteamInstall(IRegistry registry, string? customPath = null)
     public static string ToSteamId64(uint accountId) => (SteamId64Base + accountId).ToString();
 
     /// <summary>Local cover from Steam's cache. Newer Steam: librarycache\&lt;appid&gt;\...\library_600x900.jpg.</summary>
-    public string? CoverPath(string appId)
+    public string? CoverPath(string appId) => CachedImage(appId, "library_600x900.jpg");
+
+    /// <summary>The wide picture Steam shows at the top of a game's page (verified on a real PC: librarycache\&lt;appid&gt;\library_hero.jpg).</summary>
+    public string? HeroPath(string appId) => CachedImage(appId, "library_hero.jpg");
+
+    string? CachedImage(string appId, string file)
     {
         if (Path is null) return null;
         var cache = System.IO.Path.Combine(Path, "appcache", "librarycache");
-        var old = System.IO.Path.Combine(cache, $"{appId}_library_600x900.jpg");
+        var old = System.IO.Path.Combine(cache, $"{appId}_{file}");
         if (File.Exists(old)) return old;
         var dir = System.IO.Path.Combine(cache, appId);
         if (!Directory.Exists(dir)) return null;
-        return Directory.EnumerateFiles(dir, "library_600x900.jpg", SearchOption.AllDirectories).FirstOrDefault();
+        return Directory.EnumerateFiles(dir, file, SearchOption.AllDirectories).FirstOrDefault();
     }
 
     static uint ToUInt(object? v) => v switch { int i => unchecked((uint)i), long l => (uint)l, _ => 0 };

@@ -1,105 +1,188 @@
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace FreeGameLauncher.Core.Settings;
 
-public enum CloseButtonAction { Exit, MinimiseToTray }
-public enum GameStartAction { StayOpen, Minimise, CloseToTray }
+// Choices are saved as short camelCase codes (e.g. "minimise"), never as the text on screen.
+public enum CloseButtonAction { Exit, Tray }
+public enum GameStartAction { StayOpen, Minimise, Tray }
 public enum AskOrBlock { Ask, Block }
 public enum AskOrNever { Ask, Never }
 public enum CoverSize { Small, Medium, Large }
-public enum ThemeChoice { System, Light, Dark }
+public enum ThemeChoice { Dark, Light, System }
+public enum StartPage { Home, Library }
+public enum HomeHero { LastPlayed, RandomFavourite }
+public enum MotionChoice { System, On, Off }
+public enum BackupEvery { Off, Day, Week }
 public enum SortBy { Title, LastPlayed, Playtime, DateAdded, Size }
 
 public sealed class SourceSettings
 {
     /// <summary>Null means "on if detected".</summary>
     public bool? Enabled { get; set; }
-    /// <summary>Null means automatic.</summary>
-    public string? CustomPath { get; set; }
+    /// <summary>Null or empty means automatic.</summary>
+    public string? Path { get; set; }
     public string? LastSyncResult { get; set; }
     public DateTime? LastSyncAt { get; set; }
 }
 
-/// <summary>Every setting from plan section 10, with its default.</summary>
+public sealed class WindowPlacement
+{
+    public double Left { get; set; }
+    public double Top { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public bool Maximised { get; set; }
+}
+
+/// <summary>Every setting in SETTINGS_REFERENCE.md, saved under the key shown there.</summary>
 public sealed class AppSettings
 {
+    public const string NoReturn = "none", ReturnToPrevious = "previous";
+    public const int BackupsToKeep = 5;
+
     // General
     public bool StartWithWindows { get; set; }
-    public bool StartMinimisedToTray { get; set; }
+    public bool StartMinimised { get; set; }
     public CloseButtonAction CloseButton { get; set; } = CloseButtonAction.Exit;
-    public GameStartAction WhenGameStarts { get; set; } = GameStartAction.Minimise;
-    public bool RestoreWhenGameEnds { get; set; } = true;
+    public GameStartAction OnGameStart { get; set; } = GameStartAction.Minimise;
+    public bool RestoreAfterGame { get; set; } = true;
     /// <summary>E.g. "Ctrl+Alt+G". Null is off.</summary>
     public string? GlobalShortcut { get; set; }
 
     // Library and sync
-    public bool SyncOnStartup { get; set; } = true;
-    public bool WatchForInstalls { get; set; } = true;
-    /// <summary>0 (off), 15, 30 or 60.</summary>
-    public int SyncEveryMinutes { get; set; }
+    public bool SyncOnStart { get; set; } = true;
+    public bool WatchInstalls { get; set; } = true;
+    /// <summary>Minutes: 0 (off), 15, 30 or 60.</summary>
+    public int SyncEvery { get; set; }
     public bool ShowNotInstalled { get; set; }
-    public List<string> ManualScanFolders { get; set; } = [];
+    public List<string> ScanFolders { get; set; } = [];
 
-    // Sources
+    // Launchers
     public Dictionary<string, SourceSettings> Sources { get; set; } = [];
     public SourceSettings Source(string id) => Sources.TryGetValue(id, out var s) ? s : Sources[id] = new SourceSettings();
+    public string? SourcePath(string id) => Sources.TryGetValue(id, out var s) && !string.IsNullOrWhiteSpace(s.Path) ? s.Path : null;
 
     // Accounts and launching
-    public bool AskBeforeSwitching { get; set; }
-    public AskOrBlock IfGameRunning { get; set; } = AskOrBlock.Ask;
+    public bool AskBeforeSwitch { get; set; }
+    public AskOrBlock GameAlreadyRunning { get; set; } = AskOrBlock.Ask;
     public AskOrNever ForceCloseSteam { get; set; } = AskOrNever.Ask;
-    public bool StartSteamMinimised { get; set; } = true;
-    public int SignInWaitSeconds { get; set; } = 90;
-    public bool ReturnToPreviousAccount { get; set; }
-    public string? DefaultReturnAccount { get; set; }
+    public bool SteamMinimised { get; set; } = true;
+    /// <summary>Seconds: 60, 90 or 180.</summary>
+    public int SignInWait { get; set; } = 90;
+    /// <summary>"none", "previous", or a Steam account's SteamID64.</summary>
+    public string ReturnToAccount { get; set; } = NoReturn;
 
     // Playtime
     public bool TrackPlaytime { get; set; } = true;
-    public int IgnoreSessionsShorterThanMinutes { get; set; } = 1;
+    /// <summary>Minutes: 0, 1 or 5.</summary>
+    public int IgnoreShort { get; set; } = 1;
 
     // Appearance
+    public ThemeChoice Theme { get; set; } = ThemeChoice.Dark;
+    public StartPage OpenOn { get; set; } = StartPage.Home;
+    public HomeHero HomeHero { get; set; } = HomeHero.LastPlayed;
+    public bool HomePlaytime { get; set; } = true;
     public CoverSize CoverSize { get; set; } = CoverSize.Medium;
-    public bool ShowTitlesUnderCovers { get; set; } = true;
-    public ThemeChoice Theme { get; set; } = ThemeChoice.System;
+    public bool ShowTitles { get; set; } = true;
+    public MotionChoice ReduceMotion { get; set; } = MotionChoice.System;
 
     // Data and privacy
     public bool DownloadCovers { get; set; } = true;
-    /// <summary>0 is off; default weekly.</summary>
-    public int BackupEveryDays { get; set; } = 7;
-    public int BackupsToKeep { get; set; } = 5;
+    public BackupEvery AutoBackup { get; set; } = BackupEvery.Week;
     public DateTime? LastBackupAt { get; set; }
 
     // Advanced
-    public bool DetailedLogging { get; set; }
+    public bool DetailedLogs { get; set; }
+    /// <summary>When detailed logs were turned on; they turn off by themselves after 7 days.</summary>
+    public DateTime? DetailedLogsSince { get; set; }
 
-    // Library view (remembered between runs)
-    public SortBy SortBy { get; set; } = SortBy.Title;
-    public bool FavouritesFirst { get; set; } = true;
+    // Remembered state, not shown in Settings
+    public SortBy SortBy { get; set; } = SortBy.LastPlayed;
     public bool FirstRunDone { get; set; }
+    public bool TrayNoticeShown { get; set; }
+    public WindowPlacement? Window { get; set; }
+
+    /// <summary>Keys this version does not know. Kept so an older app does not throw away a newer app's settings.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; set; }
 }
 
 public sealed class SettingsStore(string path)
 {
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    public static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    static readonly PropertyInfo[] Props = typeof(AppSettings).GetProperties()
+        .Where(p => p.CanWrite && p.Name != nameof(AppSettings.Unknown)).ToArray();
+
+    static readonly (string Old, string Now)[] OldKeys =
+    [
+        ("StartMinimisedToTray", "startMinimised"), ("WhenGameStarts", "onGameStart"),
+        ("RestoreWhenGameEnds", "restoreAfterGame"), ("SyncOnStartup", "syncOnStart"),
+        ("WatchForInstalls", "watchInstalls"), ("SyncEveryMinutes", "syncEvery"),
+        ("ManualScanFolders", "scanFolders"), ("AskBeforeSwitching", "askBeforeSwitch"),
+        ("IfGameRunning", "gameAlreadyRunning"), ("StartSteamMinimised", "steamMinimised"),
+        ("SignInWaitSeconds", "signInWait"), ("IgnoreSessionsShorterThanMinutes", "ignoreShort"),
+        ("ShowTitlesUnderCovers", "showTitles"), ("DetailedLogging", "detailedLogs"),
+    ];
 
     public string FilePath => path;
 
+    /// <summary>A missing or wrong value takes its default; the rest of the file is still used and never thrown away.</summary>
     public AppSettings Load()
     {
-        if (!File.Exists(path)) return new AppSettings();
-        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new AppSettings(); }
+        var settings = new AppSettings();
+        if (!File.Exists(path)) return settings;
+        JsonObject? root;
+        try { root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject; }
         catch (JsonException)
         {
-            // Keep the broken file for inspection; start from defaults.
+            // Not JSON at all: keep a copy for inspection; the next save writes a fresh file.
             File.Copy(path, path + ".broken", overwrite: true);
-            return new AppSettings();
+            return settings;
         }
+        if (root is null) return settings;
+
+        // Keys from before the settings reference was adopted; a value that no longer fits keeps the default.
+        foreach (var (old, now) in OldKeys)
+            if (root.ContainsKey(old) && !root.ContainsKey(now))
+            {
+                var node = root[old];
+                root.Remove(old);
+                root[now] = node;
+            }
+        if (!root.ContainsKey("returnToAccount") && root["ReturnToPreviousAccount"]?.GetValueKind() == JsonValueKind.True)
+            root["returnToAccount"] = AppSettings.ReturnToPrevious;
+
+        foreach (var (key, node) in root)
+        {
+            var prop = Props.FirstOrDefault(p => string.Equals(Json.PropertyNamingPolicy!.ConvertName(p.Name), key, StringComparison.OrdinalIgnoreCase));
+            if (prop is null)
+            {
+                // A JSON null must become a Null element: default(JsonElement) cannot be written back.
+                (settings.Unknown ??= [])[key] = JsonSerializer.SerializeToElement(node);
+                continue;
+            }
+            try
+            {
+                if (node?.Deserialize(prop.PropertyType, Json) is { } value) prop.SetValue(settings, value);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or NotSupportedException) { /* keep the default */ }
+        }
+        return settings;
     }
 
     public void Save(AppSettings settings)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(settings, Json));
         File.Move(temp, path, overwrite: true);

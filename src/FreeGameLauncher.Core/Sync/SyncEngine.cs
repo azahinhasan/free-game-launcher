@@ -13,15 +13,15 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
     IReadOnlySet<string> manualExes = new HashSet<string>();
     public event Action<SyncSummary>? Completed;
 
-    public SteamInstall Steam => new(registry, settings().Source(SourceIds.Steam).CustomPath);
+    public SteamInstall Steam => new(registry, settings().SourcePath(SourceIds.Steam));
 
     public IReadOnlyList<IGameSource> AllSources() =>
     [
         new SteamSource(Steam),
-        new EpicSource(settings().Source(SourceIds.Epic).CustomPath),
+        new EpicSource(settings().SourcePath(SourceIds.Epic)),
         new UbisoftSource(registry),
         new GogSource(registry),
-        new FolderSource(settings().ManualScanFolders, manualExes),
+        new FolderSource(settings().ScanFolders, manualExes),
     ];
 
     /// <summary>Syncs every enabled source, or only <paramref name="only"/>.</summary>

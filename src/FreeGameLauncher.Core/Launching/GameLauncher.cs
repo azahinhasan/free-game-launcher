@@ -8,8 +8,14 @@ namespace FreeGameLauncher.Core.Launching;
 
 public enum LaunchState { Checking, SwitchingAccount, WaitingForSignIn, Starting, Running, Finished, Failed, Cancelled }
 
+public enum LaunchProblem { None, Other, FileMissing, NotInstalled, NotTracked, GameRunning, NoSavedLogin, WrongAccount, SteamWontClose }
+
+/// <summary>One step of a launch. Problem says which message the app shows; Stage and Account describe a Steam switch.</summary>
 public sealed record LaunchStatus(Game Game, LaunchState State, string Message, string? Advice = null)
 {
+    public LaunchProblem Problem { get; init; }
+    public SwitchStage? Stage { get; init; }
+    public string? Account { get; init; }
     public bool IsActive => State is not (LaunchState.Finished or LaunchState.Failed or LaunchState.Cancelled);
 }
 
@@ -31,6 +37,14 @@ public sealed record LaunchTimings
     /// <summary>Some games start a small launcher that then exits; only finish after this long with no process.</summary>
     public TimeSpan GoneFor { get; init; } = TimeSpan.FromSeconds(10);
     public SwitchOptions Switch { get; init; } = new();
+    /// <summary>Wait after the game ends before switching Steam back.</summary>
+    public TimeSpan ReturnDelay { get; init; } = TimeSpan.FromSeconds(10);
+}
+
+/// <summary>Reports at once on the caller's thread; Progress&lt;T&gt; would post later and could arrive after the final status.</summary>
+sealed class InlineProgress(Action<SwitchStage> report) : IProgress<SwitchStage>
+{
+    public void Report(SwitchStage value) => report(value);
 }
 
 /// <summary>Starts a game, switching Steam account first if needed, then tracks it until it exits (plan section 8).</summary>
@@ -40,6 +54,7 @@ public sealed class GameLauncher(
 {
     readonly LaunchTimings t = timings ?? new LaunchTimings();
     int busy;
+    string? switchingTo;
 
     public event Action<LaunchStatus>? StatusChanged;
     public LaunchStatus? Current { get; private set; }
@@ -65,7 +80,7 @@ public sealed class GameLauncher(
         }
         catch (SwitchException e)
         {
-            var s = new LaunchStatus(game, LaunchState.Failed, e.Message, e.Advice);
+            var s = new LaunchStatus(game, LaunchState.Failed, e.Message, e.Advice) { Problem = ToProblem(e.Problem), Account = switchingTo };
             Report(s);
             return s;
         }
@@ -97,18 +112,28 @@ public sealed class GameLauncher(
             if (needSwitch)
             {
                 var target = (await db.GetAccountsAsync(true)).FirstOrDefault(a => a.SourceAccountId == playAccount);
-                if (s.AskBeforeSwitching && target is not null && !await prompts.ConfirmSwitchAsync(game, target))
+                if (s.AskBeforeSwitch && target is not null && !await prompts.ConfirmSwitchAsync(game, target))
                     return new(game, LaunchState.Cancelled, "Cancelled.");
-                await WaitForNoRunningGameAsync(steam, s);
-                if (active != 0) returnTo = s.DefaultReturnAccount ?? SteamInstall.ToSteamId64(active);
-                Report(new(game, LaunchState.SwitchingAccount, $"Switching Steam to {target?.Name ?? playAccount}..."));
-                await switcher.SwitchAsync(playAccount, SwitchOptionsFrom(s), new Progress<SwitchStage>(stage =>
+                if (!await WaitForNoRunningGameAsync(steam, s))
+                    return new(game, LaunchState.Failed, "A game is already running.", "Close it first. Switching account restarts Steam, and that could lose your progress.") { Problem = LaunchProblem.GameRunning };
+                returnTo = s.ReturnToAccount switch
+                {
+                    AppSettings.NoReturn or "" => null,
+                    AppSettings.ReturnToPrevious => active != 0 ? SteamInstall.ToSteamId64(active) : null,
+                    var id => id,
+                };
+                switchingTo = target?.Name ?? playAccount;
+                Report(new(game, LaunchState.SwitchingAccount, $"Switching to {switchingTo}") { Stage = SwitchStage.Checking, Account = switchingTo });
+                var name = switchingTo;
+                await switcher.SwitchAsync(playAccount, SwitchOptionsFrom(s), new InlineProgress(stage =>
                 {
                     if (stage == SwitchStage.FinishSignIn)
-                        Report(new(game, LaunchState.WaitingForSignIn, "Finish signing in to Steam.", "Enter the password or Steam Guard code in Steam. The game starts after."));
-                    else if (stage == SwitchStage.WaitingForSignIn)
-                        Report(new(game, LaunchState.WaitingForSignIn, "Waiting for Steam to sign in..."));
+                        Report(new(game, LaunchState.WaitingForSignIn, "Finish signing in to Steam",
+                            "Steam needs your password or Steam Guard code. The game starts by itself after you sign in.") { Stage = stage, Account = name });
+                    else if (stage != SwitchStage.Done)
+                        Report(new(game, LaunchState.SwitchingAccount, $"Switching to {name}") { Stage = stage, Account = name });
                 }), ct);
+                switchingTo = null;
             }
             await db.TouchAccountAsync(SourceIds.Steam, playAccount);
         }
@@ -120,8 +145,9 @@ public sealed class GameLauncher(
 
         var final = s.TrackPlaytime ? await TrackAsync(game, playAccount, before, startedAt, s, ct) : new(game, LaunchState.Finished, $"Started {game.Title}.");
 
-        if (returnTo is not null && s.ReturnToPreviousAccount && final.State == LaunchState.Finished && returnTo != playAccount)
+        if (returnTo is not null && final.State == LaunchState.Finished && returnTo != playAccount)
         {
+            await Task.Delay(t.ReturnDelay, ct); // let Steam finish saving to the cloud
             Report(new(game, LaunchState.SwitchingAccount, "Returning Steam to the previous account..."));
             try { await new SteamAccountSwitcher(steamFactory(), processes, backupDir).SwitchAsync(returnTo, SwitchOptionsFrom(s), null, ct); }
             catch (SwitchException e) { return new(game, LaunchState.Finished, $"Finished, but could not switch back: {e.Message}", e.Advice); }
@@ -135,10 +161,10 @@ public sealed class GameLauncher(
         if (SourceIds.StartsExe(game.Source))
         {
             if (game.ExePath is null || !File.Exists(game.ExePath))
-                return new(game, LaunchState.Failed, $"The file for {game.Title} is missing.", "Use Locate to point to the game's .exe.");
+                return new(game, LaunchState.Failed, $"{game.Title} was not found.", "Its file was moved or deleted.") { Problem = LaunchProblem.FileMissing };
             return null;
         }
-        if (!game.Installed) return new(game, LaunchState.Failed, $"{game.Title} is not installed.", $"Install it in {SourceIds.DisplayName(game.Source)}, then sync.");
+        if (!game.Installed) return new(game, LaunchState.Failed, $"{game.Title} is not installed.", $"Install it in {SourceIds.DisplayName(game.Source)}, then sync.") { Problem = LaunchProblem.NotInstalled };
         var launcherOk = game.Source switch
         {
             SourceIds.Steam => steamFactory().IsInstalled,
@@ -165,20 +191,29 @@ public sealed class GameLauncher(
         return chosen;
     }
 
-    async Task WaitForNoRunningGameAsync(SteamInstall steam, AppSettings s)
+    /// <summary>False when a Steam game is running and the policy is Block. Never closes the game.</summary>
+    async Task<bool> WaitForNoRunningGameAsync(SteamInstall steam, AppSettings s)
     {
         while (steam.RunningAppId != 0)
         {
-            if (s.IfGameRunning == AskOrBlock.Block)
-                throw new SwitchException("A Steam game is running.", "Close the game, then try again.");
+            if (s.GameAlreadyRunning == AskOrBlock.Block) return false;
             if (!await prompts.AskCloseRunningGameAsync()) throw new OperationCanceledException();
         }
+        return true;
     }
+
+    static LaunchProblem ToProblem(SwitchProblem p) => p switch
+    {
+        SwitchProblem.NoSavedLogin => LaunchProblem.NoSavedLogin,
+        SwitchProblem.WrongAccount => LaunchProblem.WrongAccount,
+        SwitchProblem.SteamWontClose => LaunchProblem.SteamWontClose,
+        _ => LaunchProblem.Other,
+    };
 
     SwitchOptions SwitchOptionsFrom(AppSettings s) => t.Switch with
     {
-        SignInTimeout = TimeSpan.FromSeconds(Math.Max(10, s.SignInWaitSeconds)),
-        StartMinimised = s.StartSteamMinimised,
+        SignInTimeout = TimeSpan.FromSeconds(Math.Max(10, s.SignInWait)),
+        StartMinimised = s.SteamMinimised,
         ConfirmForceClose = s.ForceCloseSteam == AskOrNever.Never ? null : prompts.ConfirmForceCloseSteamAsync,
     };
 
@@ -220,7 +255,7 @@ public sealed class GameLauncher(
             await Task.Delay(t.Poll, ct);
         }
         if (found.Count == 0)
-            return new(game, LaunchState.Finished, "Started, but playtime could not be tracked.", "If the game is running, set its process name in Edit.");
+            return new(game, LaunchState.Finished, $"{game.Title} was started.", "We could not see the game running, so playtime was not counted.") { Problem = LaunchProblem.NotTracked };
 
         var sessionId = await db.StartSessionAsync(game.Id, account, startedAt);
         Report(new(game, LaunchState.Running, $"{game.Title} is running."));
@@ -245,7 +280,7 @@ public sealed class GameLauncher(
 
     async Task EndAsync(long sessionId, DateTime start, DateTime end, string result, AppSettings s)
     {
-        if (end - start < TimeSpan.FromMinutes(s.IgnoreSessionsShorterThanMinutes)) await db.DeleteSessionAsync(sessionId);
+        if (end - start < TimeSpan.FromMinutes(s.IgnoreShort)) await db.DeleteSessionAsync(sessionId);
         else await db.EndSessionAsync(sessionId, end, result);
     }
 

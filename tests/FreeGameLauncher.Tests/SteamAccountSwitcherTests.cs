@@ -86,8 +86,16 @@ public class SteamAccountSwitcherTests : IDisposable
     {
         StartFakeSteam();
         procs.OnStart = (target, args) => { if (args != "-shutdown") StartFakeSteam(); }; // ignores -shutdown
-        await Assert.ThrowsAsync<SwitchException>(() => switcher.SwitchAsync(SteamFixture.IdB, Fast with { ConfirmForceClose = () => Task.FromResult(false) }, null, default));
+        // "Wait" keeps waiting and asks again; it never kills Steam.
+        using var cts = new CancellationTokenSource();
+        var waits = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => switcher.SwitchAsync(SteamFixture.IdB,
+            Fast with { ConfirmForceClose = () => { if (++waits == 2) cts.Cancel(); return Task.FromResult(false); } }, null, cts.Token));
+        Assert.Equal(2, waits);
         Assert.Single(procs.List("steam")); // not killed
+
+        var e = await Assert.ThrowsAsync<SwitchException>(() => switcher.SwitchAsync(SteamFixture.IdB, Fast with { ConfirmForceClose = null }, null, default));
+        Assert.Equal(SwitchProblem.SteamWontClose, e.Problem);
 
         var asked = false;
         await switcher.SwitchAsync(SteamFixture.IdB, Fast with { ConfirmForceClose = () => Task.FromResult(asked = true) }, null, default);

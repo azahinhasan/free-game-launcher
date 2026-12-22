@@ -13,7 +13,7 @@ public class GameLauncherTests : IDisposable
     readonly SteamFixture f = new();
     readonly FakeProcesses procs = new();
     readonly LibraryDb db;
-    readonly AppSettings settings = new() { IgnoreSessionsShorterThanMinutes = 0 };
+    readonly AppSettings settings = new() { IgnoreShort = 0 };
     readonly FakePrompts prompts = new();
     readonly GameLauncher launcher;
     static readonly LaunchTimings Fast = new()
@@ -22,13 +22,14 @@ public class GameLauncherTests : IDisposable
         DetectTimeout = TimeSpan.FromMilliseconds(150),
         GoneFor = TimeSpan.FromMilliseconds(30),
         Switch = new SwitchOptions { PollInterval = TimeSpan.FromMilliseconds(5), ShutdownTimeout = TimeSpan.FromMilliseconds(200) },
+        ReturnDelay = TimeSpan.Zero,
     };
 
     public GameLauncherTests()
     {
         db = LibraryDb.Open(f.Dir.Combine("library.db"));
         launcher = new GameLauncher(db, procs, f.Registry, () => settings, () => f.Steam, prompts, f.Dir.Combine("backups"), Fast);
-        settings.SignInWaitSeconds = 10;
+        settings.SignInWait = 10;
         procs.OnStart = (target, args) =>
         {
             if (args == "-shutdown") { procs.RemoveAll("steam"); SetActive(0); }
@@ -135,14 +136,14 @@ public class GameLauncherTests : IDisposable
         var g = await AddSteamGame("10", SteamFixture.IdA);
         var r = await launcher.LaunchAsync(g);
         Assert.Equal(LaunchState.Finished, r.State);
-        Assert.Contains("could not be tracked", r.Message);
+        Assert.Equal(LaunchProblem.NotTracked, r.Problem);
         Assert.Empty(await db.GetSessionsAsync(g.Id));
     }
 
     [Fact]
     public async Task ShortSession_IsIgnored()
     {
-        settings.IgnoreSessionsShorterThanMinutes = 1;
+        settings.IgnoreShort = 1;
         StartFakeSteam();
         var g = await AddSteamGame("10", SteamFixture.IdA);
         GameRunsBriefly(g);
@@ -154,7 +155,7 @@ public class GameLauncherTests : IDisposable
     public async Task GameRunning_BlockPolicy_FailsWithoutClosingAnything()
     {
         StartFakeSteam();
-        settings.IfGameRunning = AskOrBlock.Block;
+        settings.GameAlreadyRunning = AskOrBlock.Block;
         f.Registry.Set(Hive.CurrentUser, SteamInstall.RegKey, "RunningAppID", 730);
         var g = await AddSteamGame("10", SteamFixture.IdB);
         var r = await launcher.LaunchAsync(g);
@@ -163,12 +164,12 @@ public class GameLauncherTests : IDisposable
     }
 
     [Fact]
-    public async Task ManualGame_MissingExe_FailsWithLocateAdvice()
+    public async Task ManualGame_MissingExe_FailsAsFileMissing()
     {
         var id = await db.AddManualGameAsync("Gone", f.Dir.Combine("nope", "game.exe"));
         var r = await launcher.LaunchAsync((await db.GetGameAsync(id))!);
         Assert.Equal(LaunchState.Failed, r.State);
-        Assert.Contains("Locate", r.Advice);
+        Assert.Equal(LaunchProblem.FileMissing, r.Problem);
     }
 
     [Fact]
@@ -186,7 +187,7 @@ public class GameLauncherTests : IDisposable
     [Fact]
     public async Task ReturnToPreviousAccount_SwitchesBackAfterPlaying()
     {
-        settings.ReturnToPreviousAccount = true;
+        settings.ReturnToAccount = AppSettings.ReturnToPrevious;
         StartFakeSteam();
         var g = await AddSteamGame("10", SteamFixture.IdB);
         GameRunsBriefly(g);

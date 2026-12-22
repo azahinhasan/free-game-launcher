@@ -9,7 +9,7 @@ var registry = new WindowsRegistry();
 var processes = new WindowsProcesses();
 var settingsStore = new FreeGameLauncher.Core.Settings.SettingsStore(AppPaths.Settings);
 var settings = settingsStore.Load();
-var steam = new SteamInstall(registry, settings.Source(SourceIds.Steam).CustomPath);
+var steam = new SteamInstall(registry, settings.SourcePath(SourceIds.Steam));
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 

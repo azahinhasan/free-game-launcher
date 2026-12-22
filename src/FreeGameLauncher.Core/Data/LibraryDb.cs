@@ -400,6 +400,18 @@ public sealed class LibraryDb
 
     public Task ClearPlaytimeAsync() => Task.Run(() => Exec("DELETE FROM sessions"));
 
+    /// <summary>Finished sessions of every game that started at or after <paramref name="sinceUtc"/>.</summary>
+    public Task<List<Session>> GetSessionsSinceAsync(DateTime sinceUtc) => Task.Run(() =>
+    {
+        using var c = Connect();
+        using var cmd = Cmd(c, null, "SELECT id, game_id, account_id, started_at, ended_at, result FROM sessions WHERE ended_at IS NOT NULL AND started_at >= $t", ("$t", Iso(sinceUtc)));
+        using var r = cmd.ExecuteReader();
+        var list = new List<Session>();
+        while (r.Read())
+            list.Add(new Session(r.GetInt64(0), r.GetInt64(1), Str(r, 2), FromIso(r.GetString(3)), FromIso(r.GetString(4)), Str(r, 5)));
+        return list;
+    });
+
     public Task<List<Session>> GetSessionsAsync(long gameId) => Task.Run(() =>
     {
         using var c = Connect();

@@ -25,7 +25,7 @@ public static partial class CoverSearch
 
     static string Norm(string s) => NonWord().Replace(CleanTitle(s).ToLowerInvariant().Replace("'", "").Replace("\u2019", ""), " ").Trim();
 
-    public static string LegacyCoverUrl(string appId) => $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900.jpg";
+    public static string LegacyCoverUrl(string appId, string file = "library_600x900.jpg") => $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/{file}";
 
     /// <summary>Newer apps keep their portrait cover under a hashed path; Steam's public store API names it (no key).</summary>
     public static string AssetsUrl(string appId) =>
@@ -33,11 +33,11 @@ public static partial class CoverSearch
             $"{{\"ids\":[{{\"appid\":{appId}}}],\"context\":{{\"language\":\"english\",\"country_code\":\"US\"}},\"data_request\":{{\"include_assets\":true}}}}");
 
     /// <summary>The portrait cover URL from a GetItems response, or null.</summary>
-    public static string? CoverUrlFromAssets(string appId, string json)
+    public static string? CoverUrlFromAssets(string appId, string json, string asset = "library_capsule_2x")
     {
         using var doc = JsonDocument.Parse(json);
         foreach (var item in doc.RootElement.GetProperty("response").GetProperty("store_items").EnumerateArray())
-            if (item.TryGetProperty("assets", out var a) && a.TryGetProperty("library_capsule_2x", out var cap) && cap.GetString() is { Length: > 0 } file)
+            if (item.TryGetProperty("assets", out var a) && a.TryGetProperty(asset, out var cap) && cap.GetString() is { Length: > 0 } file)
                 return $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/{file}";
         return null;
     }
