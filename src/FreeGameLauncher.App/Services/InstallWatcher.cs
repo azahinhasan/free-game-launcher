@@ -5,13 +5,13 @@ using FreeGameLauncher.Core.Steam;
 
 namespace FreeGameLauncher.App.Services;
 
-/// <summary>Watches Steam and Epic manifest files and asks for a sync 5 seconds after the last change.</summary>
+/// <summary>Watches Steam and Epic manifest files and the game folders, and asks for a sync 5 seconds after the last change.</summary>
 public sealed class InstallWatcher(Action<string> syncSource) : IDisposable
 {
     readonly List<FileSystemWatcher> watchers = [];
     readonly Dictionary<string, Timer> timers = [];
 
-    public void Start(SteamInstall steam, string? epicManifestDir)
+    public void Start(SteamInstall steam, string? epicManifestDir, IEnumerable<string> gameFolders)
     {
         Stop();
         if (steam.IsInstalled)
@@ -21,12 +21,18 @@ public sealed class InstallWatcher(Action<string> syncSource) : IDisposable
             foreach (var lib in libs) Watch(Path.Combine(lib, "steamapps"), "*.acf", SourceIds.Steam);
         }
         Watch(epicManifestDir ?? EpicSource.DefaultManifestDir, "*.item", SourceIds.Epic);
+        foreach (var folder in gameFolders)
+        {
+            // A new game folder appearing, or any .exe below it changing.
+            Watch(folder, "*", SourceIds.Folder, NotifyFilters.DirectoryName, subdirs: false);
+            Watch(folder, "*.exe", SourceIds.Folder, NotifyFilters.FileName, subdirs: true);
+        }
     }
 
-    void Watch(string dir, string filter, string source)
+    void Watch(string dir, string filter, string source, NotifyFilters notify = NotifyFilters.FileName | NotifyFilters.LastWrite, bool subdirs = false)
     {
         if (!Directory.Exists(dir)) return;
-        var w = new FileSystemWatcher(dir, filter) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite, EnableRaisingEvents = true };
+        var w = new FileSystemWatcher(dir, filter) { NotifyFilter = notify, IncludeSubdirectories = subdirs, EnableRaisingEvents = true };
         FileSystemEventHandler h = (_, _) => Bump(source);
         w.Created += h; w.Changed += h; w.Deleted += h;
         w.Renamed += (_, _) => Bump(source);

@@ -20,3 +20,16 @@ public class CoverSearchTests
     [Fact] public void NoLooseMatch() => Assert.Null(CoverSearch.PickMatch("Anno 1800", Json((7, "Anno"), (8, "Anno 2205"))));
     [Fact] public void Empty() => Assert.Null(CoverSearch.PickMatch("Fortnite", "{\"total\":0,\"items\":[]}"));
 }
+
+public class CoverSearchAssetTests
+{
+    [Fact] public void CurlyApostrophe() => Assert.Equal("1", CoverSearch.PickMatch("Assassins Creed Shadows", "{\"items\":[{\"type\":\"app\",\"id\":1,\"name\":\"Assassin\u2019s Creed Shadows\"}]}"));
+
+    [Fact]
+    public void HashedAssetPath()
+    {
+        var json = """{"response":{"store_items":[{"appid":5,"assets":{"asset_url_format":"steam/apps/5/${FILENAME}","library_capsule_2x":"abc/library_capsule_2x.jpg"}}]}}""";
+        Assert.Equal("https://shared.steamstatic.com/store_item_assets/steam/apps/5/abc/library_capsule_2x.jpg", CoverSearch.CoverUrlFromAssets("5", json));
+        Assert.Contains("%22appid%22%3A5", CoverSearch.AssetsUrl("5"));
+    }
+}

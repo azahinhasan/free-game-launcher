@@ -131,7 +131,7 @@ public partial class App : Application
         catch (Exception e) { Log.Warning(e, "Could not update start with Windows"); }
         ApplyHotkey();
 
-        if (s.WatchForInstalls) watcher?.Start(Services.GetRequiredService<SyncEngine>().Steam, s.Source(SourceIds.Epic).CustomPath);
+        if (s.WatchForInstalls) watcher?.Start(Services.GetRequiredService<SyncEngine>().Steam, s.Source(SourceIds.Epic).CustomPath, s.ManualScanFolders);
         else watcher?.Stop();
 
         timer?.Stop();

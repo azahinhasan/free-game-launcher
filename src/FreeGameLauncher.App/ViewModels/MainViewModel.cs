@@ -430,7 +430,17 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task AddGameFromFileAsync(string? file)
     {
-        if (await FreeGameLauncher.App.Views.AddGameWindow.ShowAsync(Application.Current.MainWindow, db, settings.Current, file)) await RefreshAsync();
+        if (await FreeGameLauncher.App.Views.AddGameWindow.ShowAsync(Application.Current.MainWindow, db, settings.Current, file, WatchFolderAsync)) await RefreshAsync();
+    }
+
+    /// <summary>Adds a game folder: its games are added now and whenever new ones appear.</summary>
+    async Task WatchFolderAsync(string folder)
+    {
+        var s = settings.Current;
+        if (!s.ManualScanFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) s.ManualScanFolders.Add(folder);
+        if (s.Source(SourceIds.Folder).Enabled == false) s.Source(SourceIds.Folder).Enabled = null;
+        settings.Save(); // restarts the watcher with the new folder
+        await SyncAsync(SourceIds.Folder);
     }
 
     [RelayCommand]

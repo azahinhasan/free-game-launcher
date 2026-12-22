@@ -11,6 +11,7 @@ namespace FreeGameLauncher.App.Views;
 public partial class AddGameWindow : Window
 {
     LibraryDb db = null!;
+    Func<string, Task> watchFolder = null!;
     int added;
 
     public AddGameWindow() => InitializeComponent();
@@ -23,9 +24,9 @@ public partial class AddGameWindow : Window
     }
 
     /// <summary>True when at least one game was added.</summary>
-    public static Task<bool> ShowAsync(Window? owner, LibraryDb db, AppSettings settings, string? file)
+    public static Task<bool> ShowAsync(Window? owner, LibraryDb db, AppSettings settings, string? file, Func<string, Task> watchFolder)
     {
-        var w = new AddGameWindow { Owner = owner, db = db };
+        var w = new AddGameWindow { Owner = owner, db = db, watchFolder = watchFolder };
         w.FolderBox.ItemsSource = settings.ManualScanFolders;
         if (settings.ManualScanFolders.Count > 0) w.FolderBox.SelectedIndex = 0;
         if (file is not null) w.SetExe(file);
@@ -67,6 +68,15 @@ public partial class AddGameWindow : Window
         }
         catch (Exception ex) { Dialogs.Error($"Could not scan the folder: {ex.Message}"); }
         finally { Cursor = null; }
+    }
+
+    async void WatchFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = FolderBox.Text.Trim();
+        if (!Directory.Exists(folder)) { Dialogs.Error("That folder does not exist.", "Choose a folder with Browse."); return; }
+        await watchFolder(folder);
+        added++;
+        DialogResult = true;
     }
 
     async void Add_Click(object sender, RoutedEventArgs e)

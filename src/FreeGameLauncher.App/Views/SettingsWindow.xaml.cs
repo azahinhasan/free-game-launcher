@@ -25,6 +25,7 @@ public partial class SettingsWindow : Window
         public required string Id { get; init; }
         public required string Name { get; init; }
         public required string DetectedText { get; init; }
+        public required bool Detected { get; init; }
         public bool Enabled { get; set; }
         public string? CustomPath { get; set; }
         public string? LastResult { get; set; }
@@ -74,6 +75,7 @@ public partial class SettingsWindow : Window
             SourceRows.Add(new SourceRow
             {
                 Id = source.Id, Name = SourceIds.DisplayName(source.Id),
+                Detected = st.Installed,
                 DetectedText = st.Installed ? $"Detected{(st.InstallPath is { } p ? $": {p}" : "")}" : "Not detected on this PC",
                 Enabled = cfg.Enabled ?? st.Installed, CustomPath = cfg.CustomPath,
                 LastResult = cfg.LastSyncAt is { } at ? $"Last sync {at.ToLocalTime():g}: {cfg.LastSyncResult}" : "Not synced yet",
@@ -108,13 +110,16 @@ public partial class SettingsWindow : Window
             var path = string.IsNullOrWhiteSpace(row.CustomPath) ? null : row.CustomPath.Trim();
             if (path is not null && !Directory.Exists(path)) { Dialogs.Error($"The {row.Name} folder does not exist: {path}", "Choose a folder, or leave it empty for automatic."); return; }
             var cfg = S.Source(row.Id);
-            cfg.Enabled = row.Enabled;
+            // Ticked: on. Unticked: off only if detected, else stay automatic so a later install is picked up.
+            cfg.Enabled = row.Enabled ? (row.Detected ? null : true) : (row.Detected ? false : null);
             cfg.CustomPath = row.SupportsCustomPath ? path : null;
         }
+        var foldersChanged = !Folders.SequenceEqual(Settings.Current.ManualScanFolders);
         S.ManualScanFolders = Folders.ToList();
         var showNotInstalledChanged = S.ShowNotInstalled != Settings.Current.ShowNotInstalled;
         Settings.Replace(S);
         if (showNotInstalledChanged) Main.Installed = S.ShowNotInstalled ? InstalledFilter.Any : InstalledFilter.Installed;
+        if (foldersChanged) _ = Main.SyncAsync(SourceIds.Folder); // new folders show their games at once
         DialogResult = true;
     }
 

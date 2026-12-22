@@ -52,7 +52,8 @@ public partial class FirstRunWindow : Window
     void SaveChoices()
     {
         var settings = sp.GetRequiredService<SettingsService>();
-        foreach (var r in rows) settings.Current.Source(r.Id).Enabled = r.Enabled;
+        // Only remember a choice the user could make: an undetected launcher stays automatic, so installing it later works.
+        foreach (var r in rows) settings.Current.Source(r.Id).Enabled = r.Detected ? r.Enabled : null;
         settings.Save();
     }
 

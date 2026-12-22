@@ -34,8 +34,15 @@
                         <Button DockPanel.Dock="Right" Content="Browse..." Margin="6,0,0,0" Click="BrowseFolder_Click"/>
                         <ComboBox x:Name="FolderBox" IsEditable="True"/>
                     </DockPanel>
+                    <Border DockPanel.Dock="Top" Margin="0,8,0,0" Padding="8" CornerRadius="4" Background="#18808080">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Watch this folder" Margin="8,0,0,0" Click="WatchFolder_Click"/>
+                            <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Text="Automatic: add every game in this folder now, and any game you put in it later."/>
+                        </DockPanel>
+                    </Border>
                     <TextBlock DockPanel.Dock="Top" Margin="0,8" TextWrapping="Wrap" Opacity="0.7"
-                               Text="Tick the games to add and correct their titles. Nothing is added until you press Add."/>
+                               Text="Or pick by hand: tick the games to add and correct their titles, then press Add."/>
                     <ListView x:Name="Found">
                         <ListView.View>
                             <GridView>

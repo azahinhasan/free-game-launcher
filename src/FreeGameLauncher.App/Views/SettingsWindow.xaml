@@ -37,7 +37,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">
                         <CheckBox Content="Sync on startup" IsChecked="{Binding S.SyncOnStartup}"/>
-                        <CheckBox Content="Watch for installs and uninstalls (Steam and Epic)" IsChecked="{Binding S.WatchForInstalls}"/>
+                        <CheckBox Content="Watch for installs and uninstalls (Steam, Epic and game folders)" IsChecked="{Binding S.WatchForInstalls}"/>
                         <TextBlock Text="Also sync every" Style="{StaticResource Label}"/>
                         <ComboBox ItemsSource="{Binding IntervalOptions}" DisplayMemberPath="Text" SelectedValuePath="Value" SelectedValue="{Binding S.SyncEveryMinutes}" Width="160" HorizontalAlignment="Left"/>
                         <CheckBox Content="Show games that are not installed" IsChecked="{Binding S.ShowNotInstalled}"/>

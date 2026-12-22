@@ -15,15 +15,32 @@ public static partial class CoverSearch
     public static string SearchUrl(string title) =>
         $"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(CleanTitle(title))}&cc=us&l=english";
 
-    /// <summary>"RidersRepublic" → "Riders Republic", "Game_Name™" → "Game Name".</summary>
+    /// <summary>"RidersRepublic" to "Riders Republic", "Game_Name(TM)" to "Game Name".</summary>
     public static string CleanTitle(string title)
     {
-        var t = title.Replace('_', ' ').Replace('.', ' ').Replace("™", "").Replace("®", "").Replace("©", "");
+        var t = title.Replace('_', ' ').Replace('.', ' ').Replace("\u2122", "").Replace("\u00AE", "").Replace("\u00A9", "");
         if (!t.Contains(' ')) t = WordBreak().Replace(t, " ");
         return Regex.Replace(t, @"\s+", " ").Trim();
     }
 
-    static string Norm(string s) => NonWord().Replace(CleanTitle(s).ToLowerInvariant().Replace("'", ""), " ").Trim();
+    static string Norm(string s) => NonWord().Replace(CleanTitle(s).ToLowerInvariant().Replace("'", "").Replace("\u2019", ""), " ").Trim();
+
+    public static string LegacyCoverUrl(string appId) => $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900.jpg";
+
+    /// <summary>Newer apps keep their portrait cover under a hashed path; Steam's public store API names it (no key).</summary>
+    public static string AssetsUrl(string appId) =>
+        "https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json=" + Uri.EscapeDataString(
+            $"{{\"ids\":[{{\"appid\":{appId}}}],\"context\":{{\"language\":\"english\",\"country_code\":\"US\"}},\"data_request\":{{\"include_assets\":true}}}}");
+
+    /// <summary>The portrait cover URL from a GetItems response, or null.</summary>
+    public static string? CoverUrlFromAssets(string appId, string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        foreach (var item in doc.RootElement.GetProperty("response").GetProperty("store_items").EnumerateArray())
+            if (item.TryGetProperty("assets", out var a) && a.TryGetProperty("library_capsule_2x", out var cap) && cap.GetString() is { Length: > 0 } file)
+                return $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/{file}";
+        return null;
+    }
 
     /// <summary>Picks the matching app id from a store search response, or null.</summary>
     public static string? PickMatch(string title, string searchJson)

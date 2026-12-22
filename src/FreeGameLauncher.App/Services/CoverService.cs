@@ -50,16 +50,25 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
             // Other launchers: find the same game on the Steam store by title (no API key) and use its cover.
             var appId = isSteam ? g.SourceId : CoverSearch.PickMatch(g.Title, await Http.GetStringAsync(CoverSearch.SearchUrl(g.Title)));
             if (appId is null) { failed[key] = true; return null; }
-            using var resp = await Http.GetAsync($"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900.jpg");
-            if (!resp.IsSuccessStatusCode) { failed[key] = true; return null; }
+            var bytes = await TryGetBytesAsync(CoverSearch.LegacyCoverUrl(appId));
+            // Newer apps: the cover lives under a hashed path that the store API names.
+            if (bytes is null && CoverSearch.CoverUrlFromAssets(appId, await Http.GetStringAsync(CoverSearch.AssetsUrl(appId))) is { } url)
+                bytes = await TryGetBytesAsync(url);
+            if (bytes is null) { failed[key] = true; return null; }
             Directory.CreateDirectory(AppPaths.Covers);
             var temp = file + ".tmp";
-            await File.WriteAllBytesAsync(temp, await resp.Content.ReadAsByteArrayAsync());
+            await File.WriteAllBytesAsync(temp, bytes);
             File.Move(temp, file, overwrite: true);
             return file;
         }
         catch (Exception e) { Serilog.Log.Debug(e, "Cover download failed for {Title}", g.Title); failed[key] = true; return null; }
         finally { downloads.Release(); }
+    }
+
+    static async Task<byte[]?> TryGetBytesAsync(string url)
+    {
+        using var resp = await Http.GetAsync(url);
+        return resp.IsSuccessStatusCode ? await resp.Content.ReadAsByteArrayAsync() : null;
     }
 
     static BitmapImage Decode(string path, int width)
