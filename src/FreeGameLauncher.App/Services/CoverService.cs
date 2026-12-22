@@ -18,7 +18,15 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
 {
     public enum Kind { Cover, Hero }
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    static readonly HttpClient Http = CreateHttp();
+
+    static HttpClient CreateHttp()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        // Wikipedia refuses clients that do not name themselves.
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("FreeGameLauncher/1.0 (https://github.com/azahinhasan/free-game-launcher)");
+        return http;
+    }
     readonly ConcurrentDictionary<string, bool> failed = new();
     readonly ConcurrentDictionary<string, string?> appIds = new();
     readonly SemaphoreSlim downloads = new(4);
@@ -57,14 +65,12 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         await downloads.WaitAsync();
         try
         {
-            // Other launchers: find the same game on the Steam store by title (no API key) and use its pictures.
-            var appId = isSteam ? g.SourceId : await MatchAsync(gameKey, g.Title);
-            if (appId is null) { failed[key] = true; return null; }
-            var (legacy, asset) = kind == Kind.Cover ? ("library_600x900.jpg", "library_capsule_2x") : ("library_hero.jpg", "library_hero");
-            var bytes = await TryGetBytesAsync(CoverSearch.LegacyCoverUrl(appId, legacy));
-            // Newer apps: the picture lives under a hashed path that the store API names.
-            if (bytes is null && CoverSearch.CoverUrlFromAssets(appId, await Http.GetStringAsync(CoverSearch.AssetsUrl(appId)), asset) is { } url)
-                bytes = await TryGetBytesAsync(url);
+            // Epic games: the Epic launcher's own store pictures. Then the same game on the Steam store, found by title.
+            // Last, for covers only: the box art on the game's Wikipedia page (games not sold on Steam).
+            var bytes = g.Source == SourceIds.Epic ? await Try(() => EpicPictureAsync(g, kind)) : null;
+            bytes ??= await Try(async () => (isSteam ? g.SourceId : await MatchAsync(gameKey, g.Title)) is { } appId ? await SteamPictureAsync(appId, kind) : null);
+            if (bytes is null && !isSteam && kind == Kind.Cover)
+                bytes = await Try(async () => CoverSearch.WikiPickCover(g.Title, await Http.GetStringAsync(CoverSearch.WikiSearchUrl(g.Title))) is { } url ? await TryGetBytesAsync(url) : null);
             if (bytes is null) { failed[key] = true; return null; }
             Directory.CreateDirectory(AppPaths.Covers);
             var temp = file + ".tmp";
@@ -83,6 +89,39 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         if (id is null && CoverSearch.WithoutEdition(title) is { } plain)
             id = CoverSearch.PickMatch(plain, await Http.GetStringAsync(CoverSearch.SearchUrl(plain)));
         return appIds[gameKey] = id;
+    }
+
+    static async Task<byte[]?> SteamPictureAsync(string appId, Kind kind)
+    {
+        var (legacy, asset) = kind == Kind.Cover ? ("library_600x900.jpg", "library_capsule_2x") : ("library_hero.jpg", "library_hero");
+        var bytes = await TryGetBytesAsync(CoverSearch.LegacyCoverUrl(appId, legacy));
+        // Newer apps: the picture lives under a hashed path that the store API names.
+        if (bytes is null && CoverSearch.CoverUrlFromAssets(appId, await Http.GetStringAsync(CoverSearch.AssetsUrl(appId)), asset) is { } url)
+            bytes = await TryGetBytesAsync(url);
+        return bytes;
+    }
+
+    async Task<byte[]?> EpicPictureAsync(Game g, Kind kind)
+    {
+        if (CoverSearch.EpicItemId(g.LaunchTarget) is not { } itemId || await epicCatalog.Value is not { } catalog) return null;
+        var url = kind == Kind.Cover
+            ? CoverSearch.EpicImageUrl(catalog, itemId, "DieselGameBoxTall", "OfferImageTall")
+            : CoverSearch.EpicImageUrl(catalog, itemId, "DieselGameBox", "OfferImageWide");
+        // Epic's picture server resizes on request; the originals are up to 2560 px and ~1 MB.
+        return url is null ? null : await TryGetBytesAsync(url + (url.Contains('?') ? "" : kind == Kind.Cover ? "?w=600&resize=1" : "?w=1920&resize=1"));
+    }
+
+    readonly Lazy<Task<string?>> epicCatalog = new(() => Task.Run(() => File.Exists(CoverSearch.EpicCatalogCache) ? File.ReadAllText(CoverSearch.EpicCatalogCache) : null));
+
+    /// <summary>One picture source failing (offline, a changed format) must not stop the next one.</summary>
+    static async Task<byte[]?> Try(Func<Task<byte[]?>> get)
+    {
+        try { return await get(); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or IOException or KeyNotFoundException or InvalidOperationException)
+        {
+            Serilog.Log.Debug(e, "A picture source failed");
+            return null;
+        }
     }
 
     static async Task<byte[]?> TryGetBytesAsync(string url)

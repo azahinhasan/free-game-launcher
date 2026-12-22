@@ -36,3 +36,42 @@ public class CoverSearchAssetTests
         Assert.Contains("%22appid%22%3A5", CoverSearch.AssetsUrl("5"));
     }
 }
+
+public class OtherCoverSourceTests
+{
+    [Fact]
+    public void EpicItemIdFromLaunchLink()
+    {
+        Assert.Equal("4fe75bbc", CoverSearch.EpicItemId(FreeGameLauncher.Core.Sources.EpicSource.LaunchUri("fn", "4fe75bbc", "Fortnite")));
+        Assert.Null(CoverSearch.EpicItemId("steam://rungameid/5"));
+    }
+
+    [Fact]
+    public void EpicPictureByType()
+    {
+        var json = """{"items":{"4fe7":{"item":{"title":"Fortnite","keyImages":[{"type":"DieselGameBox","url":"https://e/wide"},{"type":"DieselGameBoxTall","url":"https://e/tall"}]}}}}""";
+        Assert.Equal("https://e/tall", CoverSearch.EpicImageUrl(json, "4fe7", "DieselGameBoxTall", "OfferImageTall"));
+        Assert.Equal("https://e/wide", CoverSearch.EpicImageUrl(json, "4fe7", "DieselGameBox"));
+        Assert.Null(CoverSearch.EpicImageUrl(json, "other", "DieselGameBox"));
+    }
+
+    static string Wiki(params (string Title, string Desc, int W, int H)[] pages) =>
+        "{\"query\":{\"pages\":[" + string.Join(",", pages.Select(p =>
+            $"{{\"title\":\"{p.Title}\",\"description\":\"{p.Desc}\",\"thumbnail\":{{\"source\":\"https://w/{p.W}x{p.H}\",\"width\":{p.W},\"height\":{p.H}}}}}")) + "]}}";
+
+    [Fact]
+    public void WikiBoxArt() => Assert.Equal("https://w/400x600", CoverSearch.WikiPickCover("Animal Crossing - New Horizons",
+        Wiki(("Animal Crossing", "Video game series", 300, 450), ("Animal Crossing: New Horizons", "2020 video game", 400, 600))));
+
+    [Fact] public void WikiDisambiguatedTitle() => Assert.NotNull(CoverSearch.WikiPickCover("Fortnite", Wiki(("Fortnite (video game)", "2017 video game", 400, 600))));
+    [Fact] public void WikiRejectsWideLogo() => Assert.Null(CoverSearch.WikiPickCover("Valorant", Wiki(("Valorant", "2020 video game", 600, 409))));
+    [Fact] public void WikiRejectsNearMiss() => Assert.Null(CoverSearch.WikiPickCover("Mario Kart World", Wiki(("Super Mario Kart", "1992 video game", 400, 600))));
+    [Fact] public void WikiRejectsNonGame() => Assert.Null(CoverSearch.WikiPickCover("Cardinal", Wiki(("Cardinal", "Senior member of the clergy", 400, 600))));
+    [Fact] public void WikiNoResults() => Assert.Null(CoverSearch.WikiPickCover("Nothing", "{\"batchcomplete\":true}"));
+}
+
+public class WikiCoverMoreTests
+{
+    const string Page = """{"query":{"pages":[{"title":"Super Mario Galaxy","description":"2007 video game","thumbnail":{"source":"https://w/a","width":316,"height":316}}]}}""";
+    [Fact] public void SquareArtAndTrailingOne() => Assert.Equal("https://w/a", CoverSearch.WikiPickCover("Super Mario Galaxy 1", Page));
+}

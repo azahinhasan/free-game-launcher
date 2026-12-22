@@ -136,7 +136,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         new("data", "Data and privacy",
         [
             Toggle("downloadCovers", "Download cover images", s => s.DownloadCovers, (s, v) => s.DownloadCovers = v,
-                "Sends only the game's name or ID to Steam's store. When off, only pictures already on this PC are used"),
+                "Sends only the game's name or ID to Steam's store, Epic's picture server or Wikipedia. When off, only pictures already on this PC are used"),
             Pick("autoBackup", "Back up the library", C((BackupEvery.Off, "Off"), (BackupEvery.Day, "Every day"), (BackupEvery.Week, "Every week")),
                 s => s.AutoBackup, (s, v) => s.AutoBackup = (BackupEvery)v!, $"Keeps the last {AppSettings.BackupsToKeep} backups"),
             new ButtonRow("backupNow", "Back up or restore", null, new("Back up now", Run: () => _ = BackupNowAsync()), new("Restore…", Run: () => _ = RestoreAsync())),

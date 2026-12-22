@@ -66,9 +66,6 @@ public static partial class CoverSearch
                     items.Add((id.GetRawText(), Norm(name.GetString() ?? "")));
         }
         static bool HasWords(string hay, string needle) => $" {hay} ".Contains($" {needle} ");
-        // Folder names drop apostrophes and plural s: "Assassin Creed" for "Assassin's Creed".
-        static string Loose(string s) => string.Join(' ', s.Split(' ').Select(w => w.Length > 3 ? w.TrimEnd('s') : w));
-        static string Squash(string s) => s.Replace(" ", "");
         return items.FirstOrDefault(i => i.Name == q).Id
             ?? items.FirstOrDefault(i => Loose(i.Name) == Loose(q)).Id
             // "SpiderMan" for "Spider-Man"
@@ -77,5 +74,66 @@ public static partial class CoverSearch
             ?? items.FirstOrDefault(i => HasWords(i.Name, q) && q.Split(' ').Length >= 2).Id
             // "Cyberpunk 2077 GOTY Edition" contains "Cyberpunk 2077"
             ?? items.FirstOrDefault(i => HasWords(q, i.Name) && i.Name.Split(' ').Length >= 2).Id;
+    }
+
+    // Folder names drop apostrophes and plural s: "Assassin Creed" for "Assassin's Creed".
+    static string Loose(string s) => string.Join(' ', s.Split(' ').Select(w => w.Length > 3 ? w.TrimEnd('s') : w));
+    static string Squash(string s) => s.Replace(" ", "");
+    static bool SameTitle(string a, string b) => a == b || Loose(a) == Loose(b) || Squash(a) == Squash(b);
+
+    /// <summary>Epic's local store cache: every owned game's pictures, by catalog item id.</summary>
+    public static string EpicCatalogCache => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "com.epicgames.eglv2", "cache", "prod", "catalog-cache.json");
+
+    /// <summary>The item id from an Epic launch link "com.epicgames.launcher://apps/ns%3Aitem%3Aapp?...", or null.</summary>
+    public static string? EpicItemId(string launchTarget)
+    {
+        var m = Regex.Match(launchTarget, @"^com\.epicgames\.launcher://apps/[^/?]*?%3A([^%/?]+)%3A", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    /// <summary>The first picture URL of the given types ("DieselGameBoxTall" is portrait, "DieselGameBox" wide) from Epic's catalog cache, or null.</summary>
+    public static string? EpicImageUrl(string catalogJson, string itemId, params string[] types)
+    {
+        using var doc = JsonDocument.Parse(catalogJson);
+        if (!doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Object
+            || !items.TryGetProperty(itemId, out var entry) || !entry.TryGetProperty("item", out var item)
+            || !item.TryGetProperty("keyImages", out var images) || images.ValueKind != JsonValueKind.Array) return null;
+        foreach (var type in types)
+            foreach (var i in images.EnumerateArray())
+                if (i.TryGetProperty("type", out var t) && t.GetString() == type && i.TryGetProperty("url", out var u) && u.GetString() is { Length: > 0 } url)
+                    return url;
+        return null;
+    }
+
+    /// <summary>Wikipedia search for a game not sold on Steam (Switch games in a folder, for example).</summary>
+    public static string WikiSearchUrl(string title) =>
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrlimit=5"
+        + "&prop=pageimages%7Cdescription&piprop=thumbnail&pithumbsize=600&pilicense=any&gsrsearch="
+        + Uri.EscapeDataString(CleanTitle(title) + " video game");
+
+    /// <summary>
+    /// The box art URL from a Wikipedia search response, or null. Strict: the page title must be the game's title,
+    /// the page must describe a video game, and the picture must be portrait or square (Switch box art often is; wide ones are logos or screenshots).
+    /// </summary>
+    public static string? WikiPickCover(string title, string json)
+    {
+        var q = Norm(title);
+        if (q.Length == 0) return null;
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("query", out var query) || !query.TryGetProperty("pages", out var pages) || pages.ValueKind != JsonValueKind.Array) return null;
+        foreach (var p in pages.EnumerateArray())
+        {
+            if (!p.TryGetProperty("title", out var t) || !p.TryGetProperty("description", out var d) || !p.TryGetProperty("thumbnail", out var th)) continue;
+            if (!(d.GetString() ?? "").Contains("video game", StringComparison.OrdinalIgnoreCase)) continue;
+            // "Fortnite (video game)" is the page for "Fortnite"
+            var name = Norm(Regex.Replace(t.GetString() ?? "", @"\s*\([^)]*\)\s*$", ""));
+            // "Super Mario Galaxy 1" is the page "Super Mario Galaxy"
+            if (!SameTitle(name, q) && !SameTitle(name, Regex.Replace(q, @" 1$", ""))) continue;
+            if (th.TryGetProperty("width", out var w) && th.TryGetProperty("height", out var h) && h.GetInt32() >= w.GetInt32() * 0.9
+                && th.TryGetProperty("source", out var s) && s.GetString() is { Length: > 0 } src)
+                return src;
+        }
+        return null;
     }
 }

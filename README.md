@@ -20,7 +20,7 @@
 - **Steam account switching.** Click Play on a game owned by another Steam account and the app switches Steam to that account, then starts the game.
 - **Playtime.** Imports your history from Steam, Epic and Battle.net, tracks every game you start from the app, and shows what you played this week.
 - **Stays up to date.** Notices installs and uninstalls, finds the same game listed twice, and fetches missing covers.
-- **Yours, on your PC.** The library stays in `%LocalAppData%\FreeGameLauncher`. The app never stores passwords, and only a game's name is sent to the Steam store to find a cover (you can turn that off).
+- **Yours, on your PC.** The library stays in `%LocalAppData%\FreeGameLauncher`. The app never stores passwords, and only a game's name or ID is sent to the Steam store, Epic's picture server or Wikipedia to find a cover (you can turn that off).
 
 ## Install
 

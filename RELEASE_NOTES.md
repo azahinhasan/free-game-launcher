@@ -16,7 +16,7 @@ Neither needs anything else installed. Windows 10 or 11, 64-bit.
 - Add any other game by choosing its .exe, or by dragging it onto the window.
 - Notices when you install or uninstall a game and updates the library.
 - Each launcher can be turned off, synced on its own, or pointed at a different folder in Settings.
-- Cover pictures come from Steam's own cache, and from the Steam store for games from other launchers.
+- Cover pictures come from Steam's own cache, from Epic's store pictures for Epic games, from the Steam store for games from other launchers, and from Wikipedia for games not sold on Steam.
 
 ## Steam accounts
 
