@@ -1,6 +1,6 @@
 # Free Game Launcher
 
-A Windows desktop app that shows every installed game (Steam, Epic, Ubisoft, GOG, Battle.net, EA app, Riot, your game folders and manually added) in one library and starts any of them with one click. If a Steam game belongs to an account that is not signed in, it switches Steam to the right account first.
+A Windows desktop app that shows every installed game (Steam, Epic, Ubisoft, GOG, Battle.net, EA app, Riot, Xbox app / PC Game Pass, your game folders and manually added) in one library and starts any of them with one click. Playtime and last played come from Steam, Epic and Battle.net where those launchers keep them, plus every session started from the app. If a Steam game belongs to an account that is not signed in, it switches Steam to the right account first.
 
 Built with C# / .NET 10 and WPF. Windows only.
 
@@ -99,9 +99,9 @@ dotnet watch --project src/FreeGameLauncher.Cli -- doctor
 dotnet watch test
 ```
 
-## Build the installable exe
+## Build the installable exe and the installer
 
-One command builds a single self-contained exe (users need nothing else installed):
+One command builds both (users need nothing else installed):
 
 ```powershell
 .\publish.ps1
@@ -112,15 +112,27 @@ If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .
 Output, in the `installable` folder at the root of the repo (not committed to git):
 
 ```text
-installable\FreeGameLauncher-0.1.0.exe   the app; copy it anywhere and double-click it
-installable\OFL.txt                      licence of the Space Grotesk font, keep it next to the exe
+installable\FreeGameLauncher-Setup-0.1.0.exe   installer: Start menu entry, optional desktop icon, uninstaller
+installable\FreeGameLauncher-0.1.0.exe         portable app: copy it anywhere and double-click it
+installable\OFL.txt                            licence of the Space Grotesk font, keep it next to the portable exe
 ```
 
-The number in the file name is the app version. To make a new version, change `<Version>` in [Directory.Build.props](Directory.Build.props) and run the script again.
+The number in the file names is the app version. To make a new version, change `<Version>` in [Directory.Build.props](Directory.Build.props) and run the script again. An installer with a higher version updates the installed app in place.
+
+The installer needs [Inno Setup 6](https://jrsoftware.org/isdl.php) on the build PC; without it the script makes only the portable exe and says so. The installer script is [installer/FreeGameLauncher.iss](installer/FreeGameLauncher.iss). It installs for the current user without admin rights (or for all users, if chosen), asks to close a running copy first, and on uninstall removes the startup entry and asks whether to delete the library in `%LocalAppData%\FreeGameLauncher` (the default keeps it).
 
 The exe is about 75 MB because it carries .NET with it. Do not turn on trimming (`PublishTrimmed`); WPF does not support it.
 
-No setup wizard is made yet. To add one later, point an installer tool such as [Inno Setup](https://jrsoftware.org/isinfo.php) at the exe above.
+### Code signing
+
+Unsigned exes make Windows SmartScreen warn "Windows protected your PC" on other PCs. To sign, you need a code signing certificate from a certificate authority (or a cloud signing service); a self-made certificate does not stop the warning. Then:
+
+```powershell
+.\publish.ps1 -CertThumbprint <sha1 thumbprint>   # certificate in your Windows certificate store, or a token
+$env:FGL_CERT_PASSWORD = '...'; .\publish.ps1 -CertFile C:\keys\code.pfx   # .pfx file
+```
+
+The script signs the app exe and the installer with SHA-256 and a timestamp, using `signtool.exe` from the Windows SDK. Never commit the certificate; `*.pfx` and `*.p12` are in `.gitignore`.
 
 ## Data
 

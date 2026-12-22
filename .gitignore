@@ -60,3 +60,7 @@ plan/
 
 # Built exe from publish.ps1
 installable/
+
+# Code signing certificates never go in git
+*.pfx
+*.p12
