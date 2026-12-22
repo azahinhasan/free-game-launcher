@@ -50,7 +50,8 @@
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type vm:ListRow}">
-      <StackPanel Margin="0,12">
+      <StackPanel Margin="0,12" IsEnabled="{Binding IsEnabled}">
+        <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding IsEnabled}" Value="False"><Setter Property="Opacity" Value="0.5" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource RowText}" />

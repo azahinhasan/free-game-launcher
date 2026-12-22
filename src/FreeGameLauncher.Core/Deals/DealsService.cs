@@ -20,7 +20,6 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
 
     readonly string savedFile = Path.Combine(folder, "deals.json");
     readonly string salesFile = Path.Combine(folder, "sales.json");
-    readonly string seenFile = Path.Combine(folder, "deals-seen.json");
     readonly SemaphoreSlim gate = new(1, 1); // one refresh at a time: each reads and writes deals.json
     DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
@@ -125,20 +124,24 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
             .OrderBy(x => x.rank)
             .Select(x => x.o)];
 
-    // ---- which free games the user has seen (the dot on the Deals tab) ----
+    // ---- offers and sales the user has seen on the page (the dot on the Deals tab) or been told about ----
 
-    public HashSet<string> Seen()
+    public const string SeenList = "seen", ToldList = "notified";
+
+    public HashSet<string> Ids(string list)
     {
-        try { return JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(seenFile)) ?? []; }
+        try { return JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(IdsFile(list))) ?? []; }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>Remembers the free games on offer now as seen. Older ids are dropped, so the file stays small.</summary>
-    public void MarkSeen(IEnumerable<string> current)
+    /// <summary>Saves the list. Callers keep only ids still on offer, so the file stays small.</summary>
+    public void SaveIds(string list, IEnumerable<string> ids)
     {
         Directory.CreateDirectory(folder);
-        File.WriteAllText(seenFile, JsonSerializer.Serialize(current.Distinct().ToList()));
+        File.WriteAllText(IdsFile(list), JsonSerializer.Serialize(ids.Distinct().ToList()));
     }
+
+    string IdsFile(string list) => Path.Combine(folder, $"deals-{list}.json");
 
     // ---- sale calendar ----
 

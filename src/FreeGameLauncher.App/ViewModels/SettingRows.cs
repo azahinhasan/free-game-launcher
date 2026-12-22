@@ -65,8 +65,8 @@ public sealed partial class ListItem : ObservableObject
 }
 
 /// <summary>A list with an optional button at the top right and below (folders, removed games, launchers, accounts).</summary>
-public sealed class ListRow(string key, string label, string? help, string empty, DialogButton? headerButton = null, DialogButton? footerButton = null)
-    : SettingRow(key, label, help, null)
+public sealed class ListRow(string key, string label, string? help, string empty, DialogButton? headerButton = null, DialogButton? footerButton = null, Func<bool>? needs = null)
+    : SettingRow(key, label, help, needs)
 {
     public ObservableCollection<ListItem> Items { get; } = [];
     public string Empty { get; } = empty;

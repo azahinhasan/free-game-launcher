@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -5,6 +6,7 @@ using FreeGameLauncher.App.Services;
 using FreeGameLauncher.Core;
 using FreeGameLauncher.Core.Accounts;
 using FreeGameLauncher.Core.Data;
+using FreeGameLauncher.Core.Deals;
 using FreeGameLauncher.Core.Settings;
 using FreeGameLauncher.Core.Steam;
 using Microsoft.Win32;
@@ -72,6 +74,29 @@ public sealed partial class SettingsViewModel : ObservableObject
     ChoiceRow Pick(string key, string label, IReadOnlyList<Choice> options, Func<AppSettings, object?> get, Action<AppSettings, object?> set, string? help = null, Func<bool>? needs = null) =>
         new(key, label, () => options, () => get(S), v => { set(S, v); Save(); }, help, needs);
 
+    /// <summary>"Same as Windows", then every country Windows knows, by name. Built once, when first shown.</summary>
+    static readonly Lazy<IReadOnlyList<Choice>> Countries = new(() =>
+        [new Choice(null, $"Same as Windows ({new RegionInfo(DealsHttp.WindowsCountry).EnglishName})"),
+         .. CultureInfo.GetCultures(CultureTypes.SpecificCultures)
+            .Select(c => { try { return new RegionInfo(c.Name); } catch (ArgumentException) { return null; } })
+            .OfType<RegionInfo>().Where(r => r.TwoLetterISORegionName.Length == 2 && r.TwoLetterISORegionName.All(char.IsAsciiLetterUpper))
+            .DistinctBy(r => r.TwoLetterISORegionName).OrderBy(r => r.EnglishName, StringComparer.CurrentCulture)
+            .Select(r => new Choice(r.TwoLetterISORegionName, r.EnglishName))]);
+
+    /// <summary>The stores under "Choose…", each with a switch. Faded unless "Choose…" is picked.</summary>
+    ListRow DealsStoreList()
+    {
+        var row = new ListRow("dealsChosenStores", "Stores", null, "", needs: () => S.DealsEnabled && S.DealsStores == DealsStoreChoice.Chosen);
+        foreach (var (id, name) in new[] { (SourceIds.Steam, "Steam"), (SourceIds.Epic, "Epic Games"), (SourceIds.Gog, "GOG"), (SourceIds.Ubisoft, "Ubisoft"), (SourceIds.BattleNet, "Battle.net") })
+            row.Items.Add(new ListItem
+            {
+                Title = name,
+                GetOn = () => S.DealsChosenStores.Contains(id),
+                SetOn = on => { S.DealsChosenStores.Remove(id); if (on) S.DealsChosenStores.Add(id); Save(); },
+            });
+        return row;
+    }
+
     List<SettingsSection> Build() =>
     [
         new("general", "General",
@@ -119,6 +144,23 @@ public sealed partial class SettingsViewModel : ObservableObject
                 "Restarts Steam once more after the game ends"),
             new ButtonRow("testSwitching", "Test account switching", "Switches to another account and back, without starting a game",
                 new("Run test", Run: () => _ = TestSwitchAsync()), needs: () => shell.SteamAccounts.Count > 1),
+        ]),
+        new("deals", "Deals",
+        [
+            Toggle("dealsEnabled", "Show the Deals page", s => s.DealsEnabled, (s, v) => s.DealsEnabled = v,
+                "Free games, sales and discounts from Epic Games, GamerPower, CheapShark and Steam. When off, the app asks none of them"),
+            new ChoiceRow("dealsCountry", "Country for Steam prices", () => Countries.Value, () => S.DealsCountry, v => { S.DealsCountry = v as string; Save(); },
+                "Steam shows prices in that country's currency. Other stores show US dollars", () => S.DealsEnabled),
+            Pick("dealsStores", "Stores to show", C((DealsStoreChoice.All, "All stores"), (DealsStoreChoice.Installed, "Only launchers on this PC"), (DealsStoreChoice.Chosen, "Choose…")),
+                s => s.DealsStores, (s, v) => s.DealsStores = (DealsStoreChoice)v!, needs: () => S.DealsEnabled),
+            DealsStoreList(),
+            Pick("dealsMinPercent", "Smallest discount to show", C((25, "25%"), (50, "50%"), (60, "60%"), (75, "75%")),
+                s => s.DealsMinPercent, (s, v) => s.DealsMinPercent = (int)v!, needs: () => S.DealsEnabled),
+            Toggle("dealsShowAddOns", "Show free add-ons and items", s => s.DealsShowAddOns, (s, v) => s.DealsShowAddOns = v, needs: () => S.DealsEnabled),
+            Toggle("dealsNotifyFree", "Tell me about new free games", s => s.DealsNotifyFree, (s, v) => s.DealsNotifyFree = v,
+                "Only while the app is open or in the tray, and never while a game is running", () => S.DealsEnabled),
+            Toggle("dealsNotifySales", "Tell me when a big sale starts", s => s.DealsNotifySales, (s, v) => s.DealsNotifySales = v,
+                "Only while the app is open or in the tray, and never while a game is running", () => S.DealsEnabled),
         ]),
         new("playtime", "Playtime",
         [

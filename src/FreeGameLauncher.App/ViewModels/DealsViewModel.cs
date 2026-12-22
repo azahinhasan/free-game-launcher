@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FreeGameLauncher.Core;
 using FreeGameLauncher.Core.Deals;
+using FreeGameLauncher.Core.Settings;
 
 namespace FreeGameLauncher.App.ViewModels;
 
@@ -37,32 +38,76 @@ public sealed partial class DealsViewModel : ObservableObject
     readonly DispatcherTimer minute = new() { Interval = TimeSpan.FromMinutes(1) };
     Dictionary<string, SourceState> saved;
     SaleCalendarSource.Calendar calendar;
-    HashSet<string> seen;
+    HashSet<string> seen, told;
+    HashSet<string> allowed = [];
+    string country;
+    int minSetting;
     DateTimeOffset? backgroundAt;
     bool busy;
 
     public DealsViewModel(MainViewModel shell)
     {
         this.shell = shell;
-        (saved, calendar, seen) = (deals.Load(), deals.Sales(), deals.Seen());
-        Chips = [new DealChip(null, "All stores") { IsChecked = true }, .. Stores.Select(s => new DealChip(s.Id, s.Name))];
-        foreach (var c in Chips)
-            c.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DealChip.IsChecked) && c.IsChecked) { store = c.Store; Rebuild(); } };
+        (saved, calendar) = (deals.Load(), deals.Sales());
+        (seen, told) = (deals.Ids(DealsService.SeenList), deals.Ids(DealsService.ToldList));
+        country = Country;
+        minSetting = MinPercent = S.DealsMinPercent;
+        MinPercents = PercentChoices();
+        BuildChips();
+        shell.SettingsChanged += OnSettingsChanged;
         minute.Tick += (_, _) => Tick();
         minute.Start();
         Rebuild();
     }
 
     string? store;
+    AppSettings S => shell.Settings;
+    /// <summary>Settings, "Show the Deals page". Off: no tab, no requests, no dot, no notifications.</summary>
+    bool Enabled => S.DealsEnabled;
+    string Country => S.DealsCountry ?? DealsHttp.WindowsCountry;
     bool IsShown => shell.Page == this;
-    bool Match(string s) => store is null || s == store;
-    // Background checks wait while a game starts or runs, or an account switches (both show the launch panel).
+    bool Match(string s) => allowed.Contains(s) && (store is null || s == store);
+    // Background checks and notifications wait while a game starts or runs, or an account switches (both show the launch panel).
     bool AppBusy => shell.IsGameActive || shell.Launch.IsVisible;
 
-    public IReadOnlyList<DealChip> Chips { get; }
-    public IReadOnlyList<int> MinPercents { get; } = [50, 60, 75];
-    [ObservableProperty] public partial int MinPercent { get; set; } = 50;
+    /// <summary>Raised with the text of a notification; the app shows it from the tray icon.</summary>
+    public event Action<string>? Notify;
+
+    [ObservableProperty] public partial IReadOnlyList<DealChip> Chips { get; private set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<int> MinPercents { get; private set; } = [];
+    [ObservableProperty] public partial int MinPercent { get; set; }
     partial void OnMinPercentChanged(int value) => Rebuild();
+
+    // 25 is on the page only when Settings chose it as the smallest discount.
+    IReadOnlyList<int> PercentChoices() => S.DealsMinPercent == 25 ? [25, 50, 60, 75] : [50, 60, 75];
+
+    /// <summary>Settings, "Stores to show": every store page part, chip and notification is limited to these.</summary>
+    HashSet<string> Allowed() => [.. S.DealsStores switch
+    {
+        DealsStoreChoice.Chosen => Stores.Select(s => s.Id).Where(S.DealsChosenStores.Contains),
+        // A launcher found on this PC has been synced at least once and is not turned off.
+        DealsStoreChoice.Installed => Stores.Select(s => s.Id).Where(id => S.Sources.GetValueOrDefault(id) is { LastSyncAt: not null, Enabled: not false }),
+        _ => Stores.Select(s => s.Id),
+    }];
+
+    void BuildChips()
+    {
+        allowed = Allowed();
+        if (store is not null && !allowed.Contains(store)) store = null;
+        List<DealChip> chips = [new DealChip(null, "All stores") { IsChecked = store is null }, .. Stores.Where(s => allowed.Contains(s.Id)).Select(s => new DealChip(s.Id, s.Name) { IsChecked = s.Id == store })];
+        foreach (var c in chips)
+            c.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DealChip.IsChecked) && c.IsChecked) { store = c.Store; Rebuild(); } };
+        Chips = chips;
+    }
+
+    void OnSettingsChanged()
+    {
+        if (S.DealsMinPercent != minSetting) (minSetting, MinPercents, MinPercent) = (S.DealsMinPercent, PercentChoices(), S.DealsMinPercent);
+        if (!Allowed().SetEquals(allowed)) BuildChips();
+        Rebuild();
+        // Steam prices follow the country: fetch them again in the new currency.
+        if (Country != country) { country = Country; if (Enabled) _ = RefreshAsync(force: false, withDiscounts: true, discountsNow: true); }
+    }
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowNoFree))] public partial FreeRow? Hero { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<FreeRow> MoreFree { get; private set; } = [];
@@ -110,7 +155,9 @@ public sealed partial class DealsViewModel : ObservableObject
 
     void Tick()
     {
+        if (!Enabled) return;
         Rebuild(); // time texts, and offers that ended go away
+        Notices();
         var now = DateTimeOffset.UtcNow;
         if (!BackgroundDue(now)) { backgroundAt = null; return; }
         // Up to 10 minutes later, so all users do not ask at the same second.
@@ -123,9 +170,9 @@ public sealed partial class DealsViewModel : ObservableObject
         || DealsService.IsDue(saved, GamerPowerSource.Id, DealsService.FreeGamesEvery, now)
         || DealsService.IsDue(saved, SaleCalendarSource.Id, DealsService.SalesEvery, now);
 
-    async Task RefreshAsync(bool force, bool withDiscounts)
+    async Task RefreshAsync(bool force, bool withDiscounts, bool discountsNow = false)
     {
-        if (busy) return;
+        if (busy || !Enabled) return;
         busy = true;
         var now = DateTimeOffset.UtcNow;
         IsFirstLoad = DealsService.FreeGames(saved, now).Count == 0 && saved.Values.All(s => s.UpdatedAt is null);
@@ -136,8 +183,8 @@ public sealed partial class DealsViewModel : ObservableObject
                 await deals.RefreshFreeGamesAsync(CancellationToken.None);
             if (force || DealsService.IsDue(saved, SaleCalendarSource.Id, DealsService.SalesEvery, now))
                 await deals.RefreshSalesAsync(CancellationToken.None);
-            if (withDiscounts && (force || DealsService.IsDue(saved, SteamSpecialsSource.Id, DealsService.DiscountsEvery, now) || DealsService.IsDue(saved, CheapSharkSource.Id, DealsService.DiscountsEvery, now)))
-                await deals.RefreshDiscountsAsync(DealsHttp.WindowsCountry, CancellationToken.None);
+            if (withDiscounts && (force || discountsNow || DealsService.IsDue(saved, SteamSpecialsSource.Id, DealsService.DiscountsEvery, now) || DealsService.IsDue(saved, CheapSharkSource.Id, DealsService.DiscountsEvery, now)))
+                await deals.RefreshDiscountsAsync(Country, CancellationToken.None);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Serilog.Log.Warning(e, "Could not save deals"); }
         finally
@@ -146,7 +193,24 @@ public sealed partial class DealsViewModel : ObservableObject
             busy = false;
             IsFirstLoad = false;
             Rebuild();
+            Notices();
         }
+    }
+
+    /// <summary>Settings, "Tell me about…": one notification per free game and per sale, never while a game runs.</summary>
+    void Notices()
+    {
+        if (!Enabled || AppBusy || Notify is null || !(S.DealsNotifyFree || S.DealsNotifySales)) return;
+        var (now, zone, culture) = (DateTimeOffset.UtcNow, TimeZoneInfo.Local, CultureInfo.CurrentCulture);
+        var free = DealsService.FreeGames(saved, now, S.DealsShowAddOns).Where(o => allowed.Contains(o.Store)).ToList();
+        var games = S.DealsNotifyFree ? DealNotices.NewFreeGames(free.Where(o => o.IsNow(now)), seen, told) : [];
+        var sales = S.DealsNotifySales && games.Count == 0 ? DealNotices.StartedSales(calendar.Sales.Where(s => allowed.Contains(s.Store)), told, now, zone) : [];
+        if (games.Count == 0 && sales.Count == 0) return;
+        // One message a minute at most: sales wait for the next one when there are new games.
+        Notify(games.Count > 0 ? DealNotices.FreeText(games, zone, culture) : DealNotices.SaleText(sales, zone, culture));
+        var current = free.Select(o => o.Id).Concat(calendar.Sales.Select(s => s.Id)).ToHashSet();
+        told = [.. told.Where(current.Contains), .. games.Select(o => o.Id), .. sales.Select(s => s.Id)];
+        Save(() => deals.SaveIds(DealsService.ToldList, told));
     }
 
     void Rebuild()
@@ -156,10 +220,10 @@ public sealed partial class DealsViewModel : ObservableObject
         var storeName = store is null ? null : StoreName(store);
 
         // Free games
-        var allFree = DealsService.FreeGames(saved, now);
+        var allFree = DealsService.FreeGames(saved, now, S.DealsShowAddOns);
         var freeNow = allFree.Where(o => o.IsNow(now)).ToList();
-        if (IsShown && freeNow.Any(o => !seen.Contains(o.Id))) { seen = [.. freeNow.Select(o => o.Id)]; Save(() => deals.MarkSeen(seen)); }
-        HasNewFree = freeNow.Any(o => !seen.Contains(o.Id));
+        if (IsShown && freeNow.Any(o => !seen.Contains(o.Id))) { seen = [.. freeNow.Select(o => o.Id)]; Save(() => deals.SaveIds(DealsService.SeenList, seen)); }
+        HasNewFree = Enabled && freeNow.Any(o => allowed.Contains(o.Store) && !seen.Contains(o.Id));
 
         FreeRow Row(GameOffer o)
         {

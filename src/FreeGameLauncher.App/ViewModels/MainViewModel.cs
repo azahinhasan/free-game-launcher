@@ -56,6 +56,7 @@ public sealed partial class MainViewModel : ObservableObject
         settings.Changed += () =>
         {
             SettingsChanged?.Invoke();
+            OnPropertyChanged(nameof(ShowDeals));
             if (Page == Home) Home.OnLibraryChanged();
             if (Page == Library) Library.ApplyFilter();
         };
@@ -98,11 +99,14 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsHome { get => CurrentTab == Tab.Home; set { if (value) Navigate(Tab.Home); } }
     public bool IsLibrary { get => CurrentTab == Tab.Library; set { if (value) Navigate(Tab.Library); } }
     public bool IsDeals { get => CurrentTab == Tab.Deals; set { if (value) Navigate(Tab.Deals); } }
+    /// <summary>Settings, "Show the Deals page".</summary>
+    public bool ShowDeals => Settings.DealsEnabled;
     public bool IsSettings { get => CurrentTab == Tab.Settings; set { if (value) Navigate(Tab.Settings); } }
 
     public void Navigate(Tab tab, string? settingsSection = null)
     {
         if (Page is SetupViewModel) return;
+        if (tab == Tab.Deals && !ShowDeals) return;
         CurrentTab = tab;
         switch (tab)
         {

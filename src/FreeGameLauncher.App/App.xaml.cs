@@ -95,6 +95,7 @@ public partial class App : Application
             ApplyHotkey();
         };
         tray = new TrayIcon(ShowWindow, TrayItems, () => _ = Vm.SyncNowAsync(), ExitApp);
+        Vm.Deals.Notify += text => tray?.Notify(text, () => { ShowWindow(); Vm.Navigate(Tab.Deals); });
         watcher = new InstallWatcher(source => Dispatcher.InvokeAsync(() => Vm.SyncAsync(source)));
         Services.GetRequiredService<GameLauncher>().StatusChanged += OnLaunchStatus;
         Settings.Changed += ApplySettings;

@@ -39,6 +39,8 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add("Open"); // so the menu opens at all; replaced on Opening
         icon = new NotifyIcon { Text = "Free Game Launcher", ContextMenuStrip = menu, Visible = true };
         icon.DoubleClick += (_, _) => open();
+        icon.BalloonTipClicked += (_, _) => clicked?.Invoke();
+        icon.BalloonTipClosed += (_, _) => clicked = null;
         UpdateIcon();
         ThemeService.WindowsThemeChanged += UpdateIcon;
     }
@@ -53,7 +55,14 @@ public sealed class TrayIcon : IDisposable
         old?.Dispose();
     }
 
-    public void Notify(string text) => icon.ShowBalloonTip(4000, "Free Game Launcher", text, ToolTipIcon.Info);
+    Action? clicked;
+
+    /// <summary>Shows a notification; <paramref name="onClick"/> runs if the user clicks it.</summary>
+    public void Notify(string text, Action? onClick = null)
+    {
+        clicked = onClick;
+        icon.ShowBalloonTip(4000, "Free Game Launcher", text, ToolTipIcon.Info);
+    }
 
     public void Dispose()
     {

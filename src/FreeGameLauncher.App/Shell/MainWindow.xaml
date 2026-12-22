@@ -38,6 +38,7 @@
         <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Library" IsChecked="{Binding IsLibrary}" ToolTip="Library (Ctrl+2)" />
         <!-- The dot: a free game not seen yet -->
         <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" IsChecked="{Binding IsDeals}" ToolTip="Deals (Ctrl+3)"
+                     Visibility="{Binding ShowDeals, Converter={x:Static vm:Converters.Vis}}"
                      AutomationProperties.Name="Deals" AutomationProperties.ItemStatus="{Binding Deals.DotStatus}">
           <Grid>
             <TextBlock Text="Deals" />
