@@ -1,4 +1,5 @@
 using FreeGameLauncher.Core;
+using FreeGameLauncher.Core.Launching;
 using FreeGameLauncher.Core.Data;
 using FreeGameLauncher.Core.Sync;
 using FreeGameLauncher.Core.Platform;
@@ -129,17 +130,16 @@ async Task<int> Switch(string text)
 
 async Task<int> Play(string appId, string? accountText)
 {
-    var game = (await new SteamSource(steam).ScanAsync(cts.Token)).Games.FirstOrDefault(g => g.SourceId == appId)
-        ?? throw new SwitchException($"Steam game {appId} is not installed.", "Run \"fgl scan steam\" to see installed games.");
-    var ownerId = accountText is not null ? FindAccount(accountText).SteamId64 : game.DetectedAccount;
-    if (ownerId is null)
-        Console.WriteLine("Account unknown: starting with the current account. Pass an account to choose one.");
-    else if (SteamInstall.ToAccountId(ownerId) != steam.ActiveAccountId)
-        await SwitchTo(FindAccount(ownerId));
-    Console.WriteLine($"Starting {game.Title}...");
-    processes.Start(game.LaunchTarget);
-    return 0;
+    var db = LibraryDb.Open(AppPaths.Database);
+    var game = (await db.GetGamesAsync(cts.Token)).FirstOrDefault(g => g.Source == SourceIds.Steam && g.SourceId == appId)
+        ?? throw new SwitchException($"Steam game {appId} is not in the library.", "Run \"fgl sync\", then try again.");
+    var account = accountText is null ? null : FindAccount(accountText).SteamId64;
+    var launcher = new GameLauncher(db, processes, registry, () => settings, () => steam, new ConsolePrompts(), AppPaths.Backups);
+    launcher.StatusChanged += s => Console.WriteLine(s.Advice is null ? s.Message : $"{s.Message}\n  {s.Advice}");
+    var result = await launcher.LaunchAsync(game, account, cts.Token);
+    return result.State == LaunchState.Finished ? 0 : 1;
 }
+
 
 async Task<int> Sync()
 {

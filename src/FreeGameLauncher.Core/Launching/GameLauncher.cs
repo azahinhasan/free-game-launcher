@@ -1,0 +1,253 @@
+using FreeGameLauncher.Core.Data;
+using FreeGameLauncher.Core.Platform;
+using FreeGameLauncher.Core.Settings;
+using FreeGameLauncher.Core.Sources;
+using FreeGameLauncher.Core.Steam;
+
+namespace FreeGameLauncher.Core.Launching;
+
+public enum LaunchState { Checking, SwitchingAccount, WaitingForSignIn, Starting, Running, Finished, Failed, Cancelled }
+
+public sealed record LaunchStatus(Game Game, LaunchState State, string Message, string? Advice = null)
+{
+    public bool IsActive => State is not (LaunchState.Finished or LaunchState.Failed or LaunchState.Cancelled);
+}
+
+/// <summary>Questions the launcher may need to ask the user. The app shows dialogs; the CLI asks on the console.</summary>
+public interface ILaunchPrompts
+{
+    /// <summary>Account unknown: which account to use? Null cancels.</summary>
+    Task<string?> ChooseAccountAsync(Game game, IReadOnlyList<Account> accounts);
+    Task<bool> ConfirmSwitchAsync(Game game, Account target);
+    Task<bool> ConfirmForceCloseSteamAsync();
+    /// <summary>A Steam game is already running. True means "I closed it, try again".</summary>
+    Task<bool> AskCloseRunningGameAsync();
+}
+
+public sealed record LaunchTimings
+{
+    public TimeSpan Poll { get; init; } = TimeSpan.FromSeconds(2);
+    public TimeSpan DetectTimeout { get; init; } = TimeSpan.FromMinutes(3);
+    /// <summary>Some games start a small launcher that then exits; only finish after this long with no process.</summary>
+    public TimeSpan GoneFor { get; init; } = TimeSpan.FromSeconds(10);
+    public SwitchOptions Switch { get; init; } = new();
+}
+
+/// <summary>Starts a game, switching Steam account first if needed, then tracks it until it exits (plan section 8).</summary>
+public sealed class GameLauncher(
+    LibraryDb db, IProcesses processes, IRegistry registry, Func<AppSettings> settings, Func<SteamInstall> steamFactory,
+    ILaunchPrompts prompts, string backupDir, LaunchTimings? timings = null)
+{
+    readonly LaunchTimings t = timings ?? new LaunchTimings();
+    int busy;
+
+    public event Action<LaunchStatus>? StatusChanged;
+    public LaunchStatus? Current { get; private set; }
+
+    void Report(LaunchStatus s) { Current = s; StatusChanged?.Invoke(s); }
+
+    /// <summary>Runs the whole launch. Never throws for expected failures; they end as a Failed status.</summary>
+    public async Task<LaunchStatus> LaunchAsync(Game game, string? accountOverride = null, CancellationToken ct = default)
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+            return new LaunchStatus(game, LaunchState.Failed, $"Already starting {Current?.Game.Title}.", "Wait for it to finish or cancel it.");
+        try
+        {
+            var final = await RunAsync(game, accountOverride, ct);
+            Report(final);
+            return final;
+        }
+        catch (OperationCanceledException)
+        {
+            var s = new LaunchStatus(game, LaunchState.Cancelled, "Cancelled.");
+            Report(s);
+            return s;
+        }
+        catch (SwitchException e)
+        {
+            var s = new LaunchStatus(game, LaunchState.Failed, e.Message, e.Advice);
+            Report(s);
+            return s;
+        }
+        catch (Exception e)
+        {
+            var s = new LaunchStatus(game, LaunchState.Failed, $"Could not start {game.Title}: {e.Message}", "Check the game's settings, or open it in its launcher.");
+            Report(s);
+            return s;
+        }
+        finally { Volatile.Write(ref busy, 0); }
+    }
+
+    async Task<LaunchStatus> RunAsync(Game game, string? accountOverride, CancellationToken ct)
+    {
+        var s = settings();
+        Report(new(game, LaunchState.Checking, "Checking..."));
+        if (Check(game) is { } problem) return problem;
+
+        string? playAccount = null, returnTo = null;
+        if (game.Source == SourceIds.Steam)
+        {
+            var steam = steamFactory();
+            var switcher = new SteamAccountSwitcher(steam, processes, backupDir);
+            playAccount = await ChooseSteamAccountAsync(game, accountOverride, steam);
+            if (playAccount is null) return new(game, LaunchState.Cancelled, "Cancelled.");
+            var active = steam.ActiveAccountId;
+            // Steam closed: switch anyway, or it would start with whatever account it auto-logs in.
+            var needSwitch = SteamInstall.ToAccountId(playAccount) != active || processes.List("steam").Count == 0;
+            if (needSwitch)
+            {
+                var target = (await db.GetAccountsAsync(true)).FirstOrDefault(a => a.SourceAccountId == playAccount);
+                if (s.AskBeforeSwitching && target is not null && !await prompts.ConfirmSwitchAsync(game, target))
+                    return new(game, LaunchState.Cancelled, "Cancelled.");
+                await WaitForNoRunningGameAsync(steam, s);
+                if (active != 0) returnTo = s.DefaultReturnAccount ?? SteamInstall.ToSteamId64(active);
+                Report(new(game, LaunchState.SwitchingAccount, $"Switching Steam to {target?.Name ?? playAccount}..."));
+                await switcher.SwitchAsync(playAccount, SwitchOptionsFrom(s), new Progress<SwitchStage>(stage =>
+                {
+                    if (stage == SwitchStage.FinishSignIn)
+                        Report(new(game, LaunchState.WaitingForSignIn, "Finish signing in to Steam.", "Enter the password or Steam Guard code in Steam. The game starts after."));
+                    else if (stage == SwitchStage.WaitingForSignIn)
+                        Report(new(game, LaunchState.WaitingForSignIn, "Waiting for Steam to sign in..."));
+                }), ct);
+            }
+            await db.TouchAccountAsync(SourceIds.Steam, playAccount);
+        }
+
+        Report(new(game, LaunchState.Starting, $"Starting {game.Title}..."));
+        var before = processes.List().Select(p => p.Id).ToHashSet();
+        var startedAt = DateTime.UtcNow;
+        Start(game);
+
+        var final = s.TrackPlaytime ? await TrackAsync(game, playAccount, before, startedAt, s, ct) : new(game, LaunchState.Finished, $"Started {game.Title}.");
+
+        if (returnTo is not null && s.ReturnToPreviousAccount && final.State == LaunchState.Finished && returnTo != playAccount)
+        {
+            Report(new(game, LaunchState.SwitchingAccount, "Returning Steam to the previous account..."));
+            try { await new SteamAccountSwitcher(steamFactory(), processes, backupDir).SwitchAsync(returnTo, SwitchOptionsFrom(s), null, ct); }
+            catch (SwitchException e) { return new(game, LaunchState.Finished, $"Finished, but could not switch back: {e.Message}", e.Advice); }
+        }
+        return final;
+    }
+
+    LaunchStatus? Check(Game game)
+    {
+        if (game.Removed) return new(game, LaunchState.Failed, $"{game.Title} was removed from the library.", "Restore it from the removed games list.");
+        if (game.IsManual || game.Source == SourceIds.Gog)
+        {
+            if (game.ExePath is null || !File.Exists(game.ExePath))
+                return new(game, LaunchState.Failed, $"The file for {game.Title} is missing.", "Use Locate to point to the game's .exe.");
+            return null;
+        }
+        if (!game.Installed) return new(game, LaunchState.Failed, $"{game.Title} is not installed.", $"Install it in {SourceIds.DisplayName(game.Source)}, then sync.");
+        var launcherOk = game.Source switch
+        {
+            SourceIds.Steam => steamFactory().IsInstalled,
+            SourceIds.Epic => ProtocolRegistered("com.epicgames.launcher"),
+            SourceIds.Ubisoft => ProtocolRegistered("uplay"),
+            _ => true,
+        };
+        return launcherOk ? null : new(game, LaunchState.Failed, $"{SourceIds.DisplayName(game.Source)} is not installed.", $"Install {SourceIds.DisplayName(game.Source)}, or check its folder in Settings.");
+    }
+
+    bool ProtocolRegistered(string scheme) =>
+        registry.GetValue(Hive.CurrentUser, $@"Software\Classes\{scheme}", "URL Protocol") is not null
+        || registry.GetValueAnyView(Hive.LocalMachine, $@"SOFTWARE\Classes\{scheme}", "URL Protocol") is not null;
+
+    async Task<string?> ChooseSteamAccountAsync(Game game, string? accountOverride, SteamInstall steam)
+    {
+        if (accountOverride is not null) return accountOverride;
+        if (game.Account is not null) return game.Account;
+        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == SourceIds.Steam).ToList();
+        // Only one account on this PC: nothing to ask.
+        if (accounts.Count == 1) return accounts[0].SourceAccountId;
+        var chosen = await prompts.ChooseAccountAsync(game, accounts);
+        if (chosen is not null) await db.SetAccountAsync(game.Id, chosen);
+        return chosen;
+    }
+
+    async Task WaitForNoRunningGameAsync(SteamInstall steam, AppSettings s)
+    {
+        while (steam.RunningAppId != 0)
+        {
+            if (s.IfGameRunning == AskOrBlock.Block)
+                throw new SwitchException("A Steam game is running.", "Close the game, then try again.");
+            if (!await prompts.AskCloseRunningGameAsync()) throw new OperationCanceledException();
+        }
+    }
+
+    SwitchOptions SwitchOptionsFrom(AppSettings s) => t.Switch with
+    {
+        SignInTimeout = TimeSpan.FromSeconds(Math.Max(10, s.SignInWaitSeconds)),
+        StartMinimised = s.StartSteamMinimised,
+        ConfirmForceClose = s.ForceCloseSteam == AskOrNever.Never ? null : prompts.ConfirmForceCloseSteamAsync,
+    };
+
+    void Start(Game game)
+    {
+        if (game.Source == SourceIds.Steam && !string.IsNullOrWhiteSpace(game.Arguments) && steamFactory().Exe is { } steamExe)
+        {
+            // steam:// links cannot carry arguments; -applaunch can.
+            processes.Start(steamExe, $"-applaunch {game.SourceId} {game.Arguments}");
+            return;
+        }
+        var isExe = game.LaunchTarget.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || game.LaunchTarget.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+        if (isExe)
+            processes.Start(game.LaunchTarget, game.Arguments, game.WorkingDir ?? Path.GetDirectoryName(game.LaunchTarget), game.RunAsAdmin);
+        else
+            processes.Start(game.LaunchTarget);
+    }
+
+    bool Matches(Game game, ProcessInfo p, string? folder)
+    {
+        if (!string.IsNullOrWhiteSpace(game.ProcessName))
+            return p.Name.Equals(Path.GetFileNameWithoutExtension(game.ProcessName.Trim()), StringComparison.OrdinalIgnoreCase);
+        if (folder is null || p.ExePath is null) return false;
+        return p.ExePath.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && ManualGames.IsLikelyGame(p.ExePath);
+    }
+
+    async Task<LaunchStatus> TrackAsync(Game game, string? account, HashSet<int> before, DateTime startedAt, AppSettings s, CancellationToken ct)
+    {
+        var folder = game.InstallPath ?? (game.ExePath is null ? null : Path.GetDirectoryName(game.ExePath));
+        if (folder is not null) folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+
+        // Launcher links return at once and give no process: look for a new one inside the install folder.
+        var detectUntil = DateTime.UtcNow + t.DetectTimeout;
+        List<ProcessInfo> found = [];
+        while (DateTime.UtcNow < detectUntil)
+        {
+            found = processes.List().Where(p => !before.Contains(p.Id) && Matches(game, p, folder)).ToList();
+            if (found.Count > 0) break;
+            await Task.Delay(t.Poll, ct);
+        }
+        if (found.Count == 0)
+            return new(game, LaunchState.Finished, "Started, but playtime could not be tracked.", "If the game is running, set its process name in Edit.");
+
+        var sessionId = await db.StartSessionAsync(game.Id, account, startedAt);
+        Report(new(game, LaunchState.Running, $"{game.Title} is running."));
+        var lastSeen = DateTime.UtcNow;
+        try
+        {
+            while (DateTime.UtcNow - lastSeen < t.GoneFor)
+            {
+                await Task.Delay(t.Poll, ct);
+                if (processes.List().Any(p => Matches(game, p, folder))) lastSeen = DateTime.UtcNow;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancel while running only stops tracking; the game keeps running.
+            await EndAsync(sessionId, startedAt, DateTime.UtcNow, "stopped tracking", s);
+            throw;
+        }
+        await EndAsync(sessionId, startedAt, lastSeen, "ok", s);
+        return new(game, LaunchState.Finished, $"{game.Title} finished. Played {Format(lastSeen - startedAt)}.");
+    }
+
+    async Task EndAsync(long sessionId, DateTime start, DateTime end, string result, AppSettings s)
+    {
+        if (end - start < TimeSpan.FromMinutes(s.IgnoreSessionsShorterThanMinutes)) await db.DeleteSessionAsync(sessionId);
+        else await db.EndSessionAsync(sessionId, end, result);
+    }
+
+    public static string Format(TimeSpan d) => d.TotalHours >= 1 ? $"{(int)d.TotalHours} h {d.Minutes} min" : $"{Math.Max(0, d.Minutes)} min";
+}
