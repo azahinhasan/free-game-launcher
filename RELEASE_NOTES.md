@@ -1,4 +1,27 @@
-﻿# Free Game Launcher 1.0.0
+﻿# Free Game Launcher 1.0.1
+
+Fixes for starting Battle.net games and for checking for updates.
+
+## Download
+
+- FreeGameLauncher-Setup-1.0.1.exe: the installer. Run it over 1.0.0; your library and settings are kept.
+- FreeGameLauncher-1.0.1.exe: the portable version.
+
+## Fixed
+
+- Battle.net games now start when you press Play. Before, the app only opened Battle.net on the game's page, and you had to press Play there yourself.
+- If Battle.net is closed when you press Play, the app opens it and starts the game as soon as Battle.net has signed in. This can take 10 to 20 seconds.
+- Pressing Play on a game while another one is still starting no longer shows "still starting" with no way to cancel. The app stops waiting for the first game and starts the one you chose.
+- Pressing Play while another game is running now says which game is running, and offers Stop tracking. That game keeps running; only its playtime stops being counted.
+- Check for updates no longer says "Could not reach GitHub" when your connection is fine. GitHub allows only a few checks an hour from one internet address, and many providers share one address between their customers. The app now asks GitHub in a way that has no such limit.
+
+If Check for updates in 1.0.0 shows "Could not reach GitHub", download and run FreeGameLauncher-Setup-1.0.1.exe once yourself. Later updates work from Settings.
+
+## Known limits
+
+- The app knows the Battle.net codes for current Call of Duty games, Overwatch, World of Warcraft, Diablo, Hearthstone, StarCraft and Heroes of the Storm. A game it does not know may still only open Battle.net. If that happens with your game, please report it.
+
+# Free Game Launcher 1.0.0
 
 The first release. Free Game Launcher shows all the games installed on your Windows PC in one library and starts any of them with one click. If a Steam game belongs to a different Steam account, it switches Steam to that account for you first.
 
