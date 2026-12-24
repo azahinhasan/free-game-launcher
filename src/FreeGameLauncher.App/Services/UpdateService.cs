@@ -23,7 +23,16 @@ public static class UpdateService
     /// <summary>Installed by setup (the uninstaller sits next to the exe); else portable or a developer build.</summary>
     public static bool IsInstalled => File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"));
 
-    public static async Task<Release?> LatestAsync() => Updates.Parse(await Http.GetStringAsync(Updates.LatestApi));
+    static readonly HttpClient NoRedirect = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+
+    /// <summary>The newest release, or null when there is none yet. Throws when GitHub cannot be reached.</summary>
+    public static async Task<Release?> LatestAsync()
+    {
+        using var response = await NoRedirect.GetAsync(Updates.LatestPage, HttpCompletionOption.ResponseHeadersRead);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if ((int)response.StatusCode is < 300 or >= 400) response.EnsureSuccessStatusCode();
+        return Updates.FromLatestRedirect(response.Headers.Location is { } l ? new Uri(new Uri(Updates.LatestPage), l) : null);
+    }
 
     /// <summary>Downloads the setup to the temp folder and returns its path.</summary>
     public static async Task<string> DownloadAsync(string url)

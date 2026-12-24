@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace FreeGameLauncher.Core;
@@ -6,29 +5,30 @@ namespace FreeGameLauncher.Core;
 /// <summary>A release on GitHub: its version, the setup file to download (null if it has none) and its web page.</summary>
 public sealed record Release(Version Version, string? SetupUrl, string PageUrl);
 
-/// <summary>Finds the latest release of the app on GitHub (public API, no key).</summary>
+/// <summary>
+/// Finds the latest release of the app on GitHub. The releases/latest page redirects to the newest tag; unlike GitHub's API
+/// it has no limit of 60 checks an hour per address, which people behind a shared address ran into.
+/// </summary>
 public static class Updates
 {
     public const string Repo = "azahinhasan/free-game-launcher";
-    public const string LatestApi = $"https://api.github.com/repos/{Repo}/releases/latest";
     public const string LatestPage = $"https://github.com/{Repo}/releases/latest";
+    const string TagPrefix = $"https://github.com/{Repo}/releases/tag/";
     const string DownloadPrefix = $"https://github.com/{Repo}/releases/download/";
 
-    /// <summary>The release from a releases/latest response, or null when its tag is not a version ("v1.2.0" and "1.2.0" are).</summary>
-    public static Release? Parse(string json)
+    /// <summary>
+    /// The release from where releases/latest redirects, or null when that is not a tag of our repository named as a
+    /// version ("v1.2.0" and "1.2.0" are). The setup is the file publish.ps1 names FreeGameLauncher-Setup-&lt;version&gt;.exe.
+    /// </summary>
+    public static Release? FromLatestRedirect(Uri? location)
     {
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (!root.TryGetProperty("tag_name", out var tag) || !Version.TryParse((tag.GetString() ?? "").TrimStart('v', 'V'), out var version)) return null;
-        var page = root.TryGetProperty("html_url", out var h) && h.GetString() is { } p && p.StartsWith($"https://github.com/{Repo}/") ? p : LatestPage;
-        string? setup = null;
-        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-            foreach (var a in assets.EnumerateArray())
-                // Only our own setup file, from our own repository: the app runs what it downloads.
-                if (a.TryGetProperty("name", out var n) && Regex.IsMatch(n.GetString() ?? "", @"^FreeGameLauncher-Setup-[0-9.]+\.exe$", RegexOptions.IgnoreCase)
-                    && a.TryGetProperty("browser_download_url", out var u) && u.GetString() is { } url && url.StartsWith(DownloadPrefix, StringComparison.Ordinal))
-                { setup = url; break; }
-        return new Release(version, setup, page);
+        var url = location?.AbsoluteUri;
+        // Only our own repository: the app runs what it downloads.
+        if (url is null || !url.StartsWith(TagPrefix, StringComparison.Ordinal)) return null;
+        var tag = Uri.UnescapeDataString(url[TagPrefix.Length..]);
+        var number = tag.TrimStart('v', 'V');
+        if (!Regex.IsMatch(number, @"^[0-9]+(\.[0-9]+){1,3}$") || !Version.TryParse(number, out var version)) return null;
+        return new Release(version, $"{DownloadPrefix}{Uri.EscapeDataString(tag)}/FreeGameLauncher-Setup-{number}.exe", url);
     }
 
     /// <summary>True when the release is newer than the running app. "1.0" and "1.0.0" are the same version.</summary>

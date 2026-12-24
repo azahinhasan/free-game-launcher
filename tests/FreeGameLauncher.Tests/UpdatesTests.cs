@@ -4,26 +4,28 @@ namespace FreeGameLauncher.Tests;
 
 public class UpdatesTests
 {
-    const string Json = """
-        {"tag_name":"v1.2.0","html_url":"https://github.com/azahinhasan/free-game-launcher/releases/tag/v1.2.0","assets":[
-          {"name":"FreeGameLauncher-1.2.0.exe","browser_download_url":"https://github.com/azahinhasan/free-game-launcher/releases/download/v1.2.0/FreeGameLauncher-1.2.0.exe"},
-          {"name":"FreeGameLauncher-Setup-1.2.0.exe","browser_download_url":"https://github.com/azahinhasan/free-game-launcher/releases/download/v1.2.0/FreeGameLauncher-Setup-1.2.0.exe"}]}
-        """;
+    static Release? From(string url) => Updates.FromLatestRedirect(new Uri(url));
 
     [Fact]
-    public void PicksTheSetup()
+    public void ReadsTheTag()
     {
-        var r = Updates.Parse(Json)!;
+        var r = From("https://github.com/azahinhasan/free-game-launcher/releases/tag/v1.2.0")!;
         Assert.Equal(new Version(1, 2, 0), r.Version);
-        Assert.EndsWith("/FreeGameLauncher-Setup-1.2.0.exe", r.SetupUrl);
+        Assert.Equal("https://github.com/azahinhasan/free-game-launcher/releases/download/v1.2.0/FreeGameLauncher-Setup-1.2.0.exe", r.SetupUrl);
         Assert.Contains("/tag/v1.2.0", r.PageUrl);
     }
 
-    [Fact]
-    public void IgnoresFilesFromElsewhere() => Assert.Null(Updates.Parse(
-        """{"tag_name":"1.3.0","assets":[{"name":"FreeGameLauncher-Setup-1.3.0.exe","browser_download_url":"https://evil.example/FreeGameLauncher-Setup-1.3.0.exe"}]}""")!.SetupUrl);
+    [Fact] public void TagWithoutV() => Assert.Equal(new Version(1, 3, 0), From("https://github.com/azahinhasan/free-game-launcher/releases/tag/1.3.0")!.Version);
 
-    [Fact] public void TagThatIsNotAVersion() => Assert.Null(Updates.Parse("""{"tag_name":"latest"}"""));
+    [Fact] public void IgnoresOtherRepositories() => Assert.Null(From("https://github.com/someone/else/releases/tag/v9.0.0"));
+
+    [Theory]
+    [InlineData("https://github.com/azahinhasan/free-game-launcher/releases/tag/latest")]
+    [InlineData("https://github.com/azahinhasan/free-game-launcher/releases/tag/v1.0.0-beta")]
+    [InlineData("https://github.com/azahinhasan/free-game-launcher/releases")]
+    public void TagThatIsNotAVersion(string url) => Assert.Null(From(url));
+
+    [Fact] public void NoRedirect() => Assert.Null(Updates.FromLatestRedirect(null));
 
     [Theory]
     [InlineData("1.0.1", "1.0.0", true)]

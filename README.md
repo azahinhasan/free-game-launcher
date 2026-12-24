@@ -165,8 +165,8 @@ If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .
 Output, in the `installable` folder at the root of the repo (not committed to git):
 
 ```text
-installable\FreeGameLauncher-Setup-1.0.0.exe   installer: Start menu entry, optional desktop icon, uninstaller
-installable\FreeGameLauncher-1.0.0.exe         portable app: copy it anywhere and double-click it
+installable\FreeGameLauncher-Setup-1.0.1.exe   installer: Start menu entry, optional desktop icon, uninstaller
+installable\FreeGameLauncher-1.0.1.exe         portable app: copy it anywhere and double-click it
 installable\OFL.txt                            licence of the Space Grotesk font, keep it next to the portable exe
 ```
 
