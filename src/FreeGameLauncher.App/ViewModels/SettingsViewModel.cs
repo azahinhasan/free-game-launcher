@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using FreeGameLauncher.App.Services;
 using FreeGameLauncher.Core;
+using FreeGameLauncher.Core.Accounts;
 using FreeGameLauncher.Core.Data;
+using FreeGameLauncher.Core.Deals;
 using FreeGameLauncher.Core.Settings;
 using FreeGameLauncher.Core.Steam;
 using Microsoft.Win32;
@@ -17,7 +20,7 @@ namespace FreeGameLauncher.App.ViewModels;
 public sealed partial class SettingsViewModel : ObservableObject
 {
     readonly MainViewModel shell;
-    readonly ListRow folders, duplicates, removed, sources, accounts;
+    readonly ListRow folders, duplicates, removed, sources;
     readonly ButtonRow updates;
     AppSettings S => shell.Settings;
 
@@ -29,9 +32,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         duplicates = new ListRow("duplicates", "Same game found twice", "Keep one copy and the others are hidden. Find them again under Hidden in the Library", "No duplicates found");
         removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
         sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
-        accounts = new ListRow("accounts", "Steam accounts", "Found from accounts you signed in to with \u201cRemember password\u201d on", "No Steam accounts found",
-            footerButton: new("How to add another account", Run: () => _ = shell.InfoAsync("Add another Steam account",
-                "In Steam, choose Change Account (not Sign out) and sign in with \u201cRemember password\u201d on. The account then shows here after the next sync.")));
+        Accounts = new AccountsViewModel(shell);
         updates = new ButtonRow("updates", "Updates", UpdateHelp(), new("Check for updates", Run: () => _ = CheckUpdatesAsync()));
         Sections = Build();
         shell.SettingsChanged += () => { foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh(); };
@@ -39,6 +40,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public IReadOnlyList<SettingsSection> Sections { get; }
+    /// <summary>The Accounts section has its own page of launcher cards instead of rows.</summary>
+    public AccountsViewModel Accounts { get; }
     [ObservableProperty] public partial SettingsSection? Current { get; set; }
 
     partial void OnCurrentChanged(SettingsSection? value)
@@ -66,6 +69,29 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     ChoiceRow Pick(string key, string label, IReadOnlyList<Choice> options, Func<AppSettings, object?> get, Action<AppSettings, object?> set, string? help = null, Func<bool>? needs = null) =>
         new(key, label, () => options, () => get(S), v => { set(S, v); Save(); }, help, needs);
+
+    /// <summary>"Same as Windows", then every country Windows knows, by name. Built once, when first shown.</summary>
+    static readonly Lazy<IReadOnlyList<Choice>> Countries = new(() =>
+        [new Choice(null, $"Same as Windows ({new RegionInfo(DealsHttp.WindowsCountry).EnglishName})"),
+         .. CultureInfo.GetCultures(CultureTypes.SpecificCultures)
+            .Select(c => { try { return new RegionInfo(c.Name); } catch (ArgumentException) { return null; } })
+            .OfType<RegionInfo>().Where(r => r.TwoLetterISORegionName.Length == 2 && r.TwoLetterISORegionName.All(char.IsAsciiLetterUpper))
+            .DistinctBy(r => r.TwoLetterISORegionName).OrderBy(r => r.EnglishName, StringComparer.CurrentCulture)
+            .Select(r => new Choice(r.TwoLetterISORegionName, r.EnglishName))]);
+
+    /// <summary>The stores under "Choose…", each with a switch. Faded unless "Choose…" is picked.</summary>
+    ListRow DealsStoreList()
+    {
+        var row = new ListRow("dealsChosenStores", "Stores", null, "", needs: () => S.DealsEnabled && S.DealsStores == DealsStoreChoice.Chosen);
+        foreach (var (id, name) in new[] { (SourceIds.Steam, "Steam"), (SourceIds.Epic, "Epic Games"), (SourceIds.Gog, "GOG"), (SourceIds.Ubisoft, "Ubisoft"), (SourceIds.BattleNet, "Battle.net"), (SourceIds.Ea, "EA app") })
+            row.Items.Add(new ListItem
+            {
+                Title = name,
+                GetOn = () => S.DealsChosenStores.Contains(id),
+                SetOn = on => { S.DealsChosenStores.Remove(id); if (on) S.DealsChosenStores.Add(id); Save(); },
+            });
+        return row;
+    }
 
     List<SettingsSection> Build() =>
     [
@@ -99,9 +125,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 new("Clear and scan…", Kind: ButtonKind.Danger, Run: () => _ = ClearAndScanAsync())),
         ]),
         new("sources", "Launchers", [sources]),
-        new("accounts", "Accounts and launching",
+        new("accounts", "Accounts", [], Accounts),
+        new("launching", "Launching",
         [
-            accounts,
             Toggle("askBeforeSwitch", "Ask before switching account", s => s.AskBeforeSwitch, (s, v) => s.AskBeforeSwitch = v),
             Pick("gameAlreadyRunning", "If a game is already running", C((AskOrBlock.Ask, "Ask"), (AskOrBlock.Block, "Block")),
                 s => s.GameAlreadyRunning, (s, v) => s.GameAlreadyRunning = (AskOrBlock)v!, "The app never closes a game by itself"),
@@ -113,6 +139,23 @@ public sealed partial class SettingsViewModel : ObservableObject
                 "Restarts Steam once more after the game ends"),
             new ButtonRow("testSwitching", "Test account switching", "Switches to another account and back, without starting a game",
                 new("Run test", Run: () => _ = TestSwitchAsync()), needs: () => shell.SteamAccounts.Count > 1),
+        ]),
+        new("deals", "Deals",
+        [
+            Toggle("dealsEnabled", "Show the Deals page", s => s.DealsEnabled, (s, v) => s.DealsEnabled = v,
+                "Free games, sales and discounts from Epic Games, GamerPower, CheapShark and Steam. When off, the app asks none of them"),
+            new ChoiceRow("dealsCountry", "Country for Steam prices", () => Countries.Value, () => S.DealsCountry, v => { S.DealsCountry = v as string; Save(); },
+                "Steam shows prices in that country's currency. Other stores show US dollars", () => S.DealsEnabled),
+            Pick("dealsStores", "Stores to show", C((DealsStoreChoice.All, "All stores"), (DealsStoreChoice.Installed, "Only launchers on this PC"), (DealsStoreChoice.Chosen, "Choose…")),
+                s => s.DealsStores, (s, v) => s.DealsStores = (DealsStoreChoice)v!, needs: () => S.DealsEnabled),
+            DealsStoreList(),
+            Pick("dealsMinPercent", "Smallest discount to show", C((25, "25%"), (50, "50%"), (60, "60%"), (75, "75%")),
+                s => s.DealsMinPercent, (s, v) => s.DealsMinPercent = (int)v!, needs: () => S.DealsEnabled),
+            Toggle("dealsShowAddOns", "Show free add-ons and items", s => s.DealsShowAddOns, (s, v) => s.DealsShowAddOns = v, needs: () => S.DealsEnabled),
+            Toggle("dealsNotifyFree", "Tell me about new free games", s => s.DealsNotifyFree, (s, v) => s.DealsNotifyFree = v,
+                "Only while the app is open or in the tray, and never while a game is running", () => S.DealsEnabled),
+            Toggle("dealsNotifySales", "Tell me when a big sale starts", s => s.DealsNotifySales, (s, v) => s.DealsNotifySales = v,
+                "Only while the app is open or in the tray, and never while a game is running", () => S.DealsEnabled),
         ]),
         new("playtime", "Playtime",
         [
@@ -191,7 +234,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     IReadOnlyList<Choice> ReturnOptions() =>
     [
         new(AppSettings.NoReturn, "Do not switch back"), new(AppSettings.ReturnToPrevious, "The previous account"),
-        .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, a.Name)),
+        .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, shell.NameOf(a))),
     ];
 
     void RefreshRows() { foreach (var r in Current?.Rows ?? []) r.Refresh(); }
@@ -237,7 +280,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 await ReloadSourcesAsync();
                 break;
             case "accounts":
-                await ReloadAccountsAsync();
+                await Accounts.ReloadAsync();
                 break;
         }
     }
@@ -356,43 +399,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         await ReloadSourcesAsync();
     }
 
-    async Task ReloadAccountsAsync()
-    {
-        var all = (await shell.Db.GetAccountsAsync(true)).Where(a => a.Source == SourceIds.Steam).ToList();
-        var active = shell.Sync.Steam.ActiveAccountId;
-        accounts.Items.Clear();
-        foreach (var a in all)
-        {
-            var isActive = SteamInstall.ToAccountId(a.SourceAccountId) == active;
-            var used = a.LastUsed is { } t ? $" \u00B7 last used {GameTileViewModel.Ago(t)}" : "";
-            var buttons = new List<DialogButton>();
-            if (a.Forgotten) buttons.Add(new("Show again", Run: () => _ = SetForgottenAsync(a, false)));
-            else
-            {
-                if (!isActive) buttons.Add(new("Switch", Run: () => _ = SwitchAsync(a)));
-                buttons.Add(new("Rename", Run: () => _ = RenameAsync(a)));
-                buttons.Add(new("Forget", Kind: ButtonKind.Danger, Run: () => _ = ForgetAsync(a)));
-            }
-            accounts.Items.Add(new ListItem
-            {
-                Title = a.Name, Dot = a.Forgotten ? null : isActive ? "active" : "saved",
-                Detail = a.Forgotten ? "Forgotten in this app" : (isActive ? "Signed in now" : "Saved login") + used,
-                Buttons = buttons,
-            });
-        }
-    }
-
-    async Task SwitchAsync(Account a)
-    {
-        await shell.SwitchSteamAccountAsync(a);
-        await ReloadAccountsAsync();
-    }
-
+    /// <summary>First run: rename an account in a dialog (the Accounts page renames in place).</summary>
     public static async Task<bool> RenameAccountAsync(MainViewModel shell, Account a)
     {
         var d = new DialogViewModel
         {
-            Title = $"Rename {a.Name}", Text = "Only this app uses the name. Leave it empty to use the Steam name.",
+            Title = $"Rename {a.Name}", Text = $"Only this app uses the name. Leave it empty to use the name from {SourceIds.DisplayName(a.Source)}.",
             InputLabel = "Name", Input = a.Nickname ?? "",
             Buttons = [new("Cancel"), new("Save", DialogViewModel.InputResult, ButtonKind.Primary)],
         };
@@ -400,25 +412,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         await shell.Db.SetAccountLookAsync(a.Source, a.SourceAccountId, string.IsNullOrWhiteSpace(name) ? null : name.Trim(), a.Colour);
         await shell.RefreshAsync();
         return true;
-    }
-
-    async Task RenameAsync(Account a)
-    {
-        if (await RenameAccountAsync(shell, a)) await ReloadAccountsAsync();
-    }
-
-    async Task ForgetAsync(Account a)
-    {
-        if (!await shell.ConfirmAsync($"Forget {a.Name}?", "It is removed from this app only. This does not sign out of Steam.", "Forget",
-                "You can show it again here.", ButtonKind.Danger)) return;
-        await SetForgottenAsync(a, true);
-    }
-
-    async Task SetForgottenAsync(Account a, bool forgotten)
-    {
-        await shell.Db.SetAccountForgottenAsync(a.Source, a.SourceAccountId, forgotten);
-        await shell.RefreshAsync();
-        await ReloadAccountsAsync();
     }
 
     /// <summary>Switches to another account and back, showing each step in the launch panel.</summary>

@@ -128,9 +128,11 @@ public class SourceTests
             .Set(Hive.CurrentUser, Cu + "Riot Game valorant.live", "UninstallString", "\"H:\\Riot\\RiotClientServices.exe\" --uninstall-product=valorant --uninstall-patchline=live");
 
         var bnet = await new BattleNetSource(reg).ScanAsync(default);
-        Assert.Equal(("pinta", "battlenet://pinta"), (bnet.Games.Single().SourceId, bnet.Games.Single().LaunchTarget));
+        Assert.Equal(("pinta", "battlenet://PNTA"), (bnet.Games.Single().SourceId, bnet.Games.Single().LaunchTarget));
+        Assert.Equal("AUKS", BattleNetSource.LaunchCode("auks"));
         Assert.True((await new BattleNetSource(reg).DetectAsync(default)).Installed);
         Assert.Equal("Pro", BattleNetSource.LaunchCode("prometheus"));
+        Assert.Equal("--exec=\"launch Pro\"", BattleNetSource.LaunchArgs("prometheus"));
 
         var ea = Assert.Single((await new EaSource(reg).ScanAsync(default)).Games); // not the Steam copy
         Assert.Equal((d.Combine("fc", "FC26.exe"), d.Combine("fc")), (ea.LaunchTarget, ea.InstallPath));

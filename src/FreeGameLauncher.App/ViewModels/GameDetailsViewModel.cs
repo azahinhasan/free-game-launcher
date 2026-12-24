@@ -25,7 +25,7 @@ public sealed partial class GameDetailsViewModel : ObservableObject
         ProcessName = g.ProcessName ?? "";
         WorkingDir = g.WorkingDir ?? "";
         RunAsAdmin = g.RunAsAdmin;
-        AccountOptions = [new Choice(null, "Found automatically"), .. shell.SteamAccounts.Select(a => new Choice(a.SourceAccountId, a.Name))];
+        AccountOptions = [new Choice(null, g.Source == SourceIds.Steam ? "Found automatically" : "Ask when I play"), .. shell.AccountsOf(g.Source).Select(a => new Choice(a.SourceAccountId, shell.NameOf(a)))];
         account = AccountOptions.FirstOrDefault(o => (string?)o.Value == g.AccountId) ?? AccountOptions[0];
         loaded = true;
         _ = LoadPlaytimeAsync();
@@ -48,7 +48,7 @@ public sealed partial class GameDetailsViewModel : ObservableObject
     public bool HasFolder => G.InstallPath is not null || G.ExePath is not null;
     public string? GameFile => G.ExePath;
     public bool HasCustomCover => G.CustomCover is not null;
-    public bool HasAccountChoice => IsSteam && shell.SteamAccounts.Count > 1;
+    public bool HasAccountChoice => shell.AccountsOf(G.Source).Count > 1;
     public IReadOnlyList<Choice> AccountOptions { get; }
 
     // ---- this game's playtime ----

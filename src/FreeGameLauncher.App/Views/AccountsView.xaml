@@ -1,0 +1,152 @@
+<UserControl x:Class="FreeGameLauncher.App.Views.AccountsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:FreeGameLauncher.App.ViewModels">
+  <!-- Settings, Accounts: accounts-redesign idea A (A1, A2, A6, A8) -->
+  <UserControl.Resources>
+    <!-- The "⋯" and "+" buttons: a square with no fill until the mouse is over it -->
+    <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+      <Setter Property="Width" Value="40" /><Setter Property="Height" Value="40" /><Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" /><Setter Property="FontSize" Value="18" />
+    </Style>
+
+    <DataTemplate x:Key="Row" DataType="{x:Type vm:AccountRowViewModel}">
+      <Border x:Name="RowBox" CornerRadius="12" Padding="8,0" Height="60" Margin="0,0,0,4" Background="Transparent"
+              AutomationProperties.Name="{Binding AutomationName}" ToolTip="{Binding Launcher}" ToolTipService.InitialShowDelay="1500">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <!-- Picture: Steam's own, else the first letter on the account's colour; a tick when signed in -->
+          <Grid Width="38" Height="38" VerticalAlignment="Center">
+            <Border CornerRadius="12" Background="{Binding Colour}">
+              <TextBlock Text="{Binding Initial}" FontFamily="{StaticResource AppFont}" FontSize="15" FontWeight="Bold" Foreground="#0C120F"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border CornerRadius="12" Visibility="{Binding Picture, Converter={x:Static vm:Converters.NotNull}}">
+              <Border.Background><ImageBrush ImageSource="{Binding Picture}" Stretch="UniformToFill" /></Border.Background>
+            </Border>
+            <Border x:Name="Tick" Width="20" Height="20" CornerRadius="10" Margin="0,0,-6,-6" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Background="{DynamicResource AccentBrush}" BorderThickness="2" BorderBrush="{DynamicResource SurfaceRaisedBrush}"
+                    Visibility="{Binding IsSignedIn, Converter={x:Static vm:Converters.Vis}}">
+              <TextBlock Text="&#x2713;" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource OnAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+          </Grid>
+          <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
+            <TextBlock Text="{Binding Name}" Style="{StaticResource StrongText}" ToolTip="{Binding Name}"
+                       Visibility="{Binding IsEditing, Converter={x:Static vm:Converters.NotVis}}" />
+            <TextBox Style="{StaticResource Field}" Height="30" Margin="-11,0,0,2" Text="{Binding EditName, UpdateSourceTrigger=PropertyChanged}"
+                     Visibility="{Binding IsEditing, Converter={x:Static vm:Converters.Vis}}" AutomationProperties.Name="Account name"
+                     IsVisibleChanged="NameBox_IsVisibleChanged" PreviewKeyDown="NameBox_PreviewKeyDown" LostKeyboardFocus="NameBox_LostKeyboardFocus" />
+            <TextBlock Style="{StaticResource SmallMutedText}" FontSize="13">
+              <Run Text="{Binding Detail, Mode=OneWay}" /><Run x:Name="Expired" Text="" Foreground="{DynamicResource SwitchBrush}" />
+            </TextBlock>
+          </StackPanel>
+          <TextBlock Grid.Column="2" Text="Signed in" Style="{StaticResource StrongText}" FontSize="14" Foreground="{DynamicResource AccentBrush}"
+                     VerticalAlignment="Center" Margin="8,0,12,0" Visibility="{Binding IsSignedIn, Converter={x:Static vm:Converters.Vis}}" />
+          <Button Grid.Column="2" Style="{StaticResource RowButton}" Content="{Binding SwitchLabel}" Command="{Binding SwitchCommand}" IsEnabled="{Binding CanSwitch}"
+                  Visibility="{Binding ShowSwitch, Converter={x:Static vm:Converters.Vis}}" Margin="8,0,4,0" VerticalAlignment="Center"
+                  AutomationProperties.Name="{Binding AutomationName, StringFormat=Switch to {0}}" />
+          <Button Grid.Column="2" Style="{StaticResource RowButton}" Content="Sign in" Command="{Binding SignInCommand}" IsEnabled="{Binding CanSwitch}"
+                  Visibility="{Binding NeedsSignIn, Converter={x:Static vm:Converters.Vis}}" Margin="8,0,4,0" VerticalAlignment="Center"
+                  AutomationProperties.Name="{Binding AutomationName, StringFormat=Sign in to {0}}" />
+          <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#x22EF;" Click="More_Click" Margin="4,0,0,0" VerticalAlignment="Center"
+                  AutomationProperties.Name="{Binding MoreName}">
+            <Button.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="Rename" Command="{Binding RenameCommand}" />
+                <MenuItem Header="Change colour" ItemsSource="{Binding Colours}">
+                  <MenuItem.ItemContainerStyle>
+                    <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                      <Setter Property="Command" Value="{Binding Pick}" /><Setter Property="CommandParameter" Value="{Binding Hex}" />
+                      <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                    </Style>
+                  </MenuItem.ItemContainerStyle>
+                  <MenuItem.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:ColourChoice}">
+                      <StackPanel Orientation="Horizontal">
+                        <Border Width="18" Height="18" CornerRadius="6" Background="{Binding Brush}" Margin="0,0,10,0" />
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                        <TextBlock Text="  &#x2713;" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"
+                                   Visibility="{Binding IsCurrent, Converter={x:Static vm:Converters.Vis}}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </MenuItem.ItemTemplate>
+                </MenuItem>
+                <MenuItem Header="Show its games" Command="{Binding ShowGamesCommand}" />
+                <MenuItem Header="Create desktop shortcut" Command="{Binding CreateShortcutCommand}" />
+                <Separator />
+                <MenuItem Header="Forget account&#x2026;" Command="{Binding ForgetCommand}" />
+              </ContextMenu>
+            </Button.ContextMenu>
+          </Button>
+        </Grid>
+      </Border>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding IsSignedIn}" Value="True"><Setter TargetName="RowBox" Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" /></DataTrigger>
+        <DataTrigger Binding="{Binding NeedsSignIn}" Value="True"><Setter TargetName="Expired" Property="Text" Value="Needs you to sign in" /></DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <DataTemplate x:Key="Card" DataType="{x:Type vm:LauncherCard}">
+      <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,16" AutomationProperties.Name="{Binding Name}">
+        <StackPanel>
+          <Grid Margin="8,2,4,10">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <Border Width="32" Height="32" CornerRadius="8" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Center">
+              <TextBlock Text="{Binding Badge}" FontFamily="{StaticResource AppFont}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource Heading2Text}" Margin="12,0,8,0" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="2" Text="{Binding CountText}" Style="{StaticResource SmallMutedText}" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="+" FontSize="20" CommandParameter="{Binding Source}"
+                    Command="{Binding DataContext.AddCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding AddName}" />
+          </Grid>
+          <Border Style="{StaticResource InnerRow}" Visibility="{Binding IsEmpty, Converter={x:Static vm:Converters.Vis}}">
+            <Grid>
+              <TextBlock Text="No account saved" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
+              <Button Style="{StaticResource RowButton}" Content="Add account" HorizontalAlignment="Right" CommandParameter="{Binding Source}"
+                      Command="{Binding DataContext.AddCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding AddName}" />
+            </Grid>
+          </Border>
+          <ItemsControl ItemsSource="{Binding Visible}" ItemTemplate="{StaticResource Row}" Focusable="False" />
+          <Button Style="{StaticResource BareButton}" HorizontalAlignment="Left" Margin="8,6,0,4" Command="{Binding ShowForgottenCommand}"
+                  Visibility="{Binding ForgottenText, Converter={x:Static vm:Converters.NotNull}}">
+            <TextBlock Text="{Binding ForgottenText}" Style="{StaticResource SmallMutedText}" FontSize="13" TextDecorations="Underline" />
+          </Button>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Padding="0,0,16,0">
+    <Grid>
+    <!-- At most 1440 px wide, on the left (A8) -->
+    <Grid.ColumnDefinitions><ColumnDefinition MaxWidth="1440" /><ColumnDefinition Width="0" /></Grid.ColumnDefinitions>
+    <StackPanel x:Name="Page" SizeChanged="Page_SizeChanged">
+      <Grid Margin="0,4,0,20">
+        <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="Accounts" Style="{StaticResource Heading1Text}" />
+          <TextBlock Text="{Binding Summary}" Style="{StaticResource MutedText}" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBox Style="{StaticResource Field}" Width="220" Margin="0,0,10,0" Tag="Find an account" AutomationProperties.Name="Find an account"
+                   Text="{Binding Query, UpdateSourceTrigger=PropertyChanged, Delay=150}" Visibility="{Binding ShowFind, Converter={x:Static vm:Converters.Vis}}" />
+          <Button Style="{StaticResource SecondaryButton}" Content="{Binding HideNamesLabel}" Command="{Binding ToggleNamesCommand}" Margin="0,0,10,0"
+                  ToolTip="Shows Account 1, Account 2 here, on Home and in the Library. For streaming and screenshots" />
+          <Button Style="{StaticResource PrimaryButton}" Content="Add account" Command="{Binding AddCommand}" />
+        </StackPanel>
+      </Grid>
+      <TextBlock Text="No account matches." Style="{StaticResource MutedText}" Margin="4,0,0,16"
+                 Visibility="{Binding NoMatch, Converter={x:Static vm:Converters.Vis}}" />
+      <ItemsControl ItemsSource="{Binding Columns}" Focusable="False" Margin="-8,0">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <ItemsControl ItemsSource="{Binding}" ItemTemplate="{StaticResource Card}" Focusable="False" Margin="8,0" VerticalAlignment="Top" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+    </Grid>
+  </ScrollViewer>
+</UserControl>

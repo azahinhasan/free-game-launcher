@@ -17,6 +17,7 @@ public enum HomeHero { LastPlayed, RandomFavourite }
 public enum MotionChoice { System, On, Off }
 public enum BackupEvery { Off, Day, Week }
 public enum SortBy { Title, LastPlayed, Playtime, DateAdded, Size }
+public enum DealsStoreChoice { All, Installed, Chosen }
 
 public sealed class SourceSettings
 {
@@ -78,6 +79,22 @@ public sealed class AppSettings
     public int SignInWait { get; set; } = 90;
     /// <summary>"none", "previous", or a Steam account's SteamID64.</summary>
     public string ReturnToAccount { get; set; } = NoReturn;
+    /// <summary>Shows "Account 1", "Account 2" instead of account names, for streaming and screenshots.</summary>
+    public bool HideAccountNames { get; set; }
+
+    // Deals
+    /// <summary>Off: no Deals tab, and no request to any deals site.</summary>
+    public bool DealsEnabled { get; set; } = true;
+    /// <summary>Two-letter country for Steam prices; null is Windows' country.</summary>
+    public string? DealsCountry { get; set; }
+    public DealsStoreChoice DealsStores { get; set; } = DealsStoreChoice.All;
+    /// <summary>The stores ticked under "Choose…".</summary>
+    public List<string> DealsChosenStores { get; set; } = [SourceIds.Steam, SourceIds.Epic, SourceIds.Gog, SourceIds.Ubisoft, SourceIds.BattleNet, SourceIds.Ea];
+    /// <summary>Percent: 25, 50, 60 or 75.</summary>
+    public int DealsMinPercent { get; set; } = 50;
+    public bool DealsShowAddOns { get; set; }
+    public bool DealsNotifyFree { get; set; }
+    public bool DealsNotifySales { get; set; }
 
     // Playtime
     public bool TrackPlaytime { get; set; } = true;
@@ -89,6 +106,8 @@ public sealed class AppSettings
     public StartPage OpenOn { get; set; } = StartPage.Home;
     public HomeHero HomeHero { get; set; } = HomeHero.LastPlayed;
     public bool HomePlaytime { get; set; } = true;
+    /// <summary>Home: the right column (free games, sales, weekly playtime) folded away with its button.</summary>
+    public bool HomeSideHidden { get; set; }
     public CoverSize CoverSize { get; set; } = CoverSize.Medium;
     public bool ShowTitles { get; set; } = true;
     public MotionChoice ReduceMotion { get; set; } = MotionChoice.System;

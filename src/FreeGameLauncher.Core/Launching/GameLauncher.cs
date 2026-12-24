@@ -39,6 +39,9 @@ public sealed record LaunchTimings
     public SwitchOptions Switch { get; init; } = new();
     /// <summary>Wait after the game ends before switching Steam back.</summary>
     public TimeSpan ReturnDelay { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>How often, and how many times, to ask a just-opened Battle.net again to start the game.</summary>
+    public TimeSpan BattleNetRetry { get; init; } = TimeSpan.FromSeconds(10);
+    public int BattleNetRetries { get; init; } = 6;
 }
 
 /// <summary>Reports at once on the caller's thread; Progress&lt;T&gt; would post later and could arrive after the final status.</summary>
@@ -50,7 +53,7 @@ sealed class InlineProgress(Action<SwitchStage> report) : IProgress<SwitchStage>
 /// <summary>Starts a game, switching Steam account first if needed, then tracks it until it exits (plan section 8).</summary>
 public sealed class GameLauncher(
     LibraryDb db, IProcesses processes, IRegistry registry, Func<AppSettings> settings, Func<SteamInstall> steamFactory,
-    ILaunchPrompts prompts, string backupDir, LaunchTimings? timings = null)
+    ILaunchPrompts prompts, string backupDir, LaunchTimings? timings = null, Accounts.LauncherAccountSet? launcherAccounts = null)
 {
     readonly LaunchTimings t = timings ?? new LaunchTimings();
     int busy;
@@ -104,7 +107,7 @@ public sealed class GameLauncher(
         {
             var steam = steamFactory();
             var switcher = new SteamAccountSwitcher(steam, processes, backupDir);
-            playAccount = await ChooseSteamAccountAsync(game, accountOverride, steam);
+            playAccount = await ChooseAccountAsync(game, accountOverride);
             if (playAccount is null) return new(game, LaunchState.Cancelled, "Cancelled.");
             var active = steam.ActiveAccountId;
             // Steam closed: switch anyway, or it would start with whatever account it auto-logs in.
@@ -137,11 +140,33 @@ public sealed class GameLauncher(
             }
             await db.TouchAccountAsync(SourceIds.Steam, playAccount);
         }
+        else if (launcherAccounts?.For(game.Source) is { } other
+            && (accountOverride is not null || (await db.GetAccountsAsync()).Count(a => a.Source == game.Source) > 1))
+        {
+            playAccount = await ChooseAccountAsync(game, accountOverride);
+            if (playAccount is null) return new(game, LaunchState.Cancelled, "Cancelled.");
+            if (playAccount != other.ActiveId())
+            {
+                var launcherName = SourceIds.DisplayName(game.Source);
+                var target = (await db.GetAccountsAsync(true)).FirstOrDefault(a => a.Source == game.Source && a.SourceAccountId == playAccount);
+                if (s.AskBeforeSwitch && target is not null && !await prompts.ConfirmSwitchAsync(game, target))
+                    return new(game, LaunchState.Cancelled, "Cancelled.");
+                if (await RunningGameFromAsync(game.Source) is { } running)
+                    return new(game, LaunchState.Failed, $"{running} is running.", $"Close it first. Switching account closes {launcherName}.") { Problem = LaunchProblem.GameRunning };
+                switchingTo = target?.Name ?? playAccount;
+                Report(new(game, LaunchState.SwitchingAccount, $"Switching {launcherName} to {switchingTo}") { Stage = SwitchStage.ClosingSteam, Account = switchingTo });
+                await other.SwitchAsync(playAccount, openLauncher: false, ct);
+                switchingTo = null;
+            }
+            await db.TouchAccountAsync(game.Source, playAccount);
+        }
 
         Report(new(game, LaunchState.Starting, $"Starting {game.Title}..."));
         var before = processes.List().Select(p => p.Id).ToHashSet();
         var startedAt = DateTime.UtcNow;
+        var coldBattleNet = game.Source == SourceIds.BattleNet && processes.List("Battle.net").Count == 0;
         Start(game);
+        if (coldBattleNet && BattleNetSource.ClientExe(registry) is { } bnet) await NudgeBattleNetAsync(game, bnet, ct);
 
         var final = s.TrackPlaytime ? await TrackAsync(game, playAccount, before, startedAt, s, ct) : new(game, LaunchState.Finished, $"Started {game.Title}.");
 
@@ -181,16 +206,27 @@ public sealed class GameLauncher(
         registry.GetValue(Hive.CurrentUser, $@"Software\Classes\{scheme}", "URL Protocol") is not null
         || registry.GetValueAnyView(Hive.LocalMachine, $@"SOFTWARE\Classes\{scheme}", "URL Protocol") is not null;
 
-    async Task<string?> ChooseSteamAccountAsync(Game game, string? accountOverride, SteamInstall steam)
+    async Task<string?> ChooseAccountAsync(Game game, string? accountOverride)
     {
         if (accountOverride is not null) return accountOverride;
-        if (game.Account is not null) return game.Account;
-        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == SourceIds.Steam).ToList();
+        var accounts = (await db.GetAccountsAsync()).Where(a => a.Source == game.Source).ToList();
+        if (game.Account is { } saved && (game.Source == SourceIds.Steam || accounts.Any(a => a.SourceAccountId == saved))) return saved;
         // Only one account on this PC: nothing to ask.
         if (accounts.Count == 1) return accounts[0].SourceAccountId;
         var chosen = await prompts.ChooseAccountAsync(game, accounts);
         if (chosen is not null) await db.SetAccountAsync(game.Id, chosen);
         return chosen;
+    }
+
+    /// <summary>The title of an installed game from this launcher that is running now, or null. Closing its launcher could stop it.</summary>
+    public async Task<string?> RunningGameFromAsync(string source)
+    {
+        var folders = (await db.GetGamesAsync()).Where(g => g.Source == source && g.Installed && g.InstallPath is { Length: > 3 })
+            .Select(g => (g.Title, Folder: Path.TrimEndingDirectorySeparator(g.InstallPath!) + Path.DirectorySeparatorChar)).ToList();
+        foreach (var p in processes.List())
+            if (p.ExePath is { } exe && folders.FirstOrDefault(f => exe.StartsWith(f.Folder, StringComparison.OrdinalIgnoreCase)) is { Title: { } title })
+                return title;
+        return null;
     }
 
     /// <summary>False when a Steam game is running and the policy is Block. Never closes the game.</summary>
@@ -227,6 +263,11 @@ public sealed class GameLauncher(
             processes.Start(steamExe, $"-applaunch {game.SourceId} {game.Arguments}");
             return;
         }
+        if (game.Source == SourceIds.BattleNet && BattleNetSource.ClientExe(registry) is { } bnet)
+        {
+            processes.Start(bnet, BattleNetSource.LaunchArgs(game.SourceId));
+            return;
+        }
         if (game.Source == SourceIds.Riot)
         {
             processes.Start(game.LaunchTarget, $"{RiotSource.LaunchArgs(game.SourceId)} {game.Arguments}".Trim());
@@ -239,6 +280,24 @@ public sealed class GameLauncher(
             processes.Start(game.LaunchTarget);
     }
 
+    /// <summary>A Battle.net that was closed drops --exec while it signs in, so ask again until the game shows up.</summary>
+    async Task NudgeBattleNetAsync(Game game, string exe, CancellationToken ct)
+    {
+        var folder = GameFolder(game);
+        for (var i = 0; i < t.BattleNetRetries; i++)
+        {
+            await Task.Delay(t.BattleNetRetry, ct);
+            if (processes.List().Any(p => Matches(game, p, folder))) return;
+            processes.Start(exe, BattleNetSource.LaunchArgs(game.SourceId));
+        }
+    }
+
+    static string? GameFolder(Game game)
+    {
+        var folder = game.InstallPath ?? (game.ExePath is null ? null : Path.GetDirectoryName(game.ExePath));
+        return folder is null ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+    }
+
     bool Matches(Game game, ProcessInfo p, string? folder)
     {
         if (!string.IsNullOrWhiteSpace(game.ProcessName))
@@ -249,8 +308,7 @@ public sealed class GameLauncher(
 
     async Task<LaunchStatus> TrackAsync(Game game, string? account, HashSet<int> before, DateTime startedAt, AppSettings s, CancellationToken ct)
     {
-        var folder = game.InstallPath ?? (game.ExePath is null ? null : Path.GetDirectoryName(game.ExePath));
-        if (folder is not null) folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+        var folder = GameFolder(game);
 
         // Launcher links return at once and give no process: look for a new one inside the install folder.
         var detectUntil = DateTime.UtcNow + t.DetectTimeout;

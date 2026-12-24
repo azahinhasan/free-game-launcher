@@ -86,6 +86,8 @@ public partial class App : Application
         MainWindow = window;
         window.Closing += Window_Closing;
         window.StateChanged += Window_StateChanged;
+        // Back from a launcher (a new Epic sign-in, a Battle.net login): show its accounts without waiting for a sync.
+        window.Activated += (_, _) => _ = Vm.RefreshLauncherAccountsAsync();
         window.SourceInitialized += (_, _) =>
         {
             hotkey = new HotkeyService(ShowWindow);
@@ -93,6 +95,7 @@ public partial class App : Application
             ApplyHotkey();
         };
         tray = new TrayIcon(ShowWindow, TrayItems, () => _ = Vm.SyncNowAsync(), ExitApp);
+        Vm.Deals.Notify += text => tray?.Notify(text, () => { ShowWindow(); Vm.Navigate(Tab.Deals); });
         watcher = new InstallWatcher(source => Dispatcher.InvokeAsync(() => Vm.SyncAsync(source)));
         Services.GetRequiredService<GameLauncher>().StatusChanged += OnLaunchStatus;
         Settings.Changed += ApplySettings;
@@ -122,12 +125,15 @@ public partial class App : Application
         b.Services.AddSingleton<IProcesses, WindowsProcesses>();
         b.Services.AddSingleton(new SettingsService(new SettingsStore(AppPaths.Settings)));
         b.Services.AddSingleton(_ => LibraryDb.Open(AppPaths.Database));
-        b.Services.AddSingleton(sp => new SyncEngine(sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IRegistry>(), () => sp.GetRequiredService<SettingsService>().Current));
+        b.Services.AddSingleton(sp => FreeGameLauncher.Core.Accounts.LauncherAccountSet.ForThisPc(sp.GetRequiredService<IProcesses>(), sp.GetRequiredService<IRegistry>(), AppPaths.Logins));
+        b.Services.AddSingleton(sp => new SyncEngine(sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IRegistry>(), () => sp.GetRequiredService<SettingsService>().Current,
+            sp.GetRequiredService<FreeGameLauncher.Core.Accounts.LauncherAccountSet>()));
         b.Services.AddSingleton(sp => new CoverService(() => sp.GetRequiredService<SyncEngine>().Steam, () => sp.GetRequiredService<SettingsService>().Current.DownloadCovers));
         b.Services.AddSingleton(sp => new GameLauncher(
             sp.GetRequiredService<LibraryDb>(), sp.GetRequiredService<IProcesses>(), sp.GetRequiredService<IRegistry>(),
             () => sp.GetRequiredService<SettingsService>().Current, () => sp.GetRequiredService<SyncEngine>().Steam,
-            new DialogPrompts(() => sp.GetRequiredService<MainViewModel>()), AppPaths.Backups));
+            new DialogPrompts(() => sp.GetRequiredService<MainViewModel>()), AppPaths.Backups,
+            launcherAccounts: sp.GetRequiredService<FreeGameLauncher.Core.Accounts.LauncherAccountSet>()));
         b.Services.AddSingleton<MainViewModel>();
         var h = b.Build();
         h.Services.GetRequiredService<LibraryDb>(); // open and migrate now, so a broken database fails startup clearly
@@ -199,6 +205,13 @@ public partial class App : Application
         if (i >= 0 && i + 1 < args.Length && long.TryParse(args[i + 1], out var id))
         {
             _ = Vm.PlayByIdAsync(id);
+            return;
+        }
+        var j = Array.IndexOf(args, "--switch");
+        if (j >= 0 && j + 2 < args.Length)
+        {
+            _ = Vm.SwitchByIdAsync(args[j + 1], args[j + 2]);
+            if (fromSecondCopy) ShowWindow();
             return;
         }
         if (fromSecondCopy) ShowWindow();
@@ -300,6 +313,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (window is not null) Vm.FinishForgetting(); // forgotten logins whose Undo time had not ended
         watcher?.Dispose();
         hotkey?.Dispose();
         tray?.Dispose();

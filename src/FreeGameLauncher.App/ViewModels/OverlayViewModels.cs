@@ -16,6 +16,9 @@ public sealed record DialogButton(string Label, object? Result = null, ButtonKin
 /// <summary>A row with its own button, e.g. one Steam account in "Which account owns…?".</summary>
 public sealed record DialogChoice(string Title, string Detail, DialogButton Button);
 
+/// <summary>A big button in a grid, e.g. one launcher in "Add an account". Pressing it returns Result.</summary>
+public sealed record DialogTile(string Badge, string Title, string Detail, object Result);
+
 /// <summary>
 /// A question drawn inside the main window (no extra windows). Await <see cref="Result"/>; null means cancelled.
 /// </summary>
@@ -27,6 +30,7 @@ public sealed partial class DialogViewModel : ObservableObject
     public string? Text { get; init; }
     public string? Text2 { get; init; }
     public IReadOnlyList<DialogChoice> Choices { get; init; } = [];
+    public IReadOnlyList<DialogTile> Tiles { get; init; } = [];
     public IReadOnlyList<DialogButton> Buttons { get; init; } = [];
     /// <summary>Not null: show a text box. Its value is returned by buttons whose Result is <see cref="InputResult"/>.</summary>
     public string? InputLabel { get; init; }
@@ -37,6 +41,9 @@ public sealed partial class DialogViewModel : ObservableObject
     public static readonly object InputResult = new();
     public Task<object?> Result => done.Task;
     public bool HasInput => InputLabel is not null;
+
+    [RelayCommand]
+    void PressTile(DialogTile? t) { if (t is not null) done.TrySetResult(t.Result); }
 
     [RelayCommand]
     void Press(DialogButton? b)
