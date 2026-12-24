@@ -42,6 +42,7 @@ public sealed partial class MainViewModel : ObservableObject
     readonly Dictionary<long, GameTileViewModel> tiles = [];
     List<Game> games = [];
     CancellationTokenSource? launchCts;
+    Task<LaunchStatus>? launchTask;
     TaskCompletionSource<bool>? panelQuestion;
     bool switchedThisLaunch;
     long? launchingId;
@@ -331,19 +332,44 @@ public sealed partial class MainViewModel : ObservableObject
 
     async Task PlayGameAsync(Game game, string? account)
     {
-        if (launcher.Current?.IsActive == true)
+        if (launcher.Current is { IsActive: true } cur)
         {
-            ShowProblem($"{launcher.Current.Game.Title} is still starting", "Wait for it, or press Cancel in its message.", [Close()]);
-            return;
+            switch (cur.State)
+            {
+                // Only waiting to see the game's process (no message on screen): stop waiting and start this one.
+                case LaunchState.Checking or LaunchState.Starting:
+                    launchCts?.Cancel();
+                    if (launchTask is { } previous) await previous;
+                    break;
+                case LaunchState.Running:
+                    ShowProblem($"{cur.Game.Title} is running", "Its playtime is being tracked. Stop tracking it to start another game; it keeps running.",
+                        [Close(), new DialogButton("Stop tracking", Kind: ButtonKind.Primary, Run: () => _ = StopThenPlayAsync())]);
+                    return;
+                default:
+                    ShowProblem($"{cur.Game.Title} is still starting", "Wait for it, or press Cancel in its message.", [Close()]);
+                    return;
+            }
         }
-        launchCts = new CancellationTokenSource();
+        await RunLaunchAsync(game, account);
+
+        async Task StopThenPlayAsync()
+        {
+            CancelLaunch();
+            if (launchTask is { } previous) await previous;
+            await RunLaunchAsync(game, account);
+        }
+    }
+
+    async Task RunLaunchAsync(Game game, string? account)
+    {
+        var cts = launchCts = new CancellationTokenSource();
         launchingId = game.Id;
-        try { await launcher.LaunchAsync(game, account, launchCts.Token); }
+        try { await (launchTask = launcher.LaunchAsync(game, account, cts.Token)); }
         finally
         {
-            launchCts.Dispose();
-            launchCts = null;
-            launchingId = null;
+            cts.Dispose();
+            // A newer launch may already have taken these over.
+            if (launchCts == cts) { launchCts = null; launchingId = null; launchTask = null; }
             Tile(game.Id)?.SetLaunch(null);
         }
         await RefreshAsync();

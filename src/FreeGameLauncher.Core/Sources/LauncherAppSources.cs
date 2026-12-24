@@ -36,7 +36,7 @@ public abstract class UninstallKeySource(IRegistry registry, string? launcherDir
 }
 
 /// <summary>
-/// Battle.net: each game's uninstall command names it with --uid=; games start through battlenet://code.
+/// Battle.net: each game's uninstall command names it with --uid=; games start with Battle.net.exe --exec="launch code".
 /// Its Battle.net.config keeps when each game was last played (no playtime).
 /// </summary>
 public sealed class BattleNetSource(IRegistry registry, string? launcherDir = null, string? configFile = null) : UninstallKeySource(registry, launcherDir)
@@ -59,18 +59,27 @@ public sealed class BattleNetSource(IRegistry registry, string? launcherDir = nu
         return result;
     }
 
-    // Older games launch by a code that differs from their uid; newer ones (e.g. Call of Duty "pinta") use the uid itself.
+    // Battle.net's product code: most newer games use their uid in capitals (auks AUKS, odin ODIN, nina NINA); these differ.
     static readonly Dictionary<string, string> LaunchCodes = new(StringComparer.OrdinalIgnoreCase)
     {
         ["prometheus"] = "Pro", ["wow"] = "WoW", ["wow_classic"] = "WoWC", ["hs_beta"] = "WTCG", ["heroes"] = "Hero",
         ["s1"] = "S1", ["s2"] = "S2", ["diablo3"] = "D3", ["fenris"] = "Fen", ["osi"] = "OSI", ["w3"] = "W3",
+        ["pinta"] = "PNTA", ["viper"] = "VIPR", ["lazarus"] = "LAZR",
     };
 
     public override string Id => SourceIds.BattleNet;
     protected override bool IsLauncher(UninstallEntry e) => IsBlizzard(e) && e.Arg("uid") is "battle.net";
     static bool IsBlizzard(UninstallEntry e) => e.Uninstall.Contains("Blizzard Uninstaller", StringComparison.OrdinalIgnoreCase);
 
-    public static string LaunchCode(string uid) => LaunchCodes.GetValueOrDefault(uid, uid);
+    public static string LaunchCode(string uid) => LaunchCodes.GetValueOrDefault(uid, uid.ToUpperInvariant());
+
+    /// <summary>Battle.net.exe from its own uninstall entry, or null. battlenet:// links only open the game's page; this exe can start it.</summary>
+    public static string? ClientExe(IRegistry registry) =>
+        UninstallEntries.Read(registry).FirstOrDefault(e => IsBlizzard(e) && e.Arg("uid") is "battle.net")?.Dir is { } d
+        && Path.Combine(d, "Battle.net.exe") is var exe && File.Exists(exe) ? exe : null;
+
+    /// <summary>Arguments that make Battle.net start the game instead of only showing it.</summary>
+    public static string LaunchArgs(string uid) => $"--exec=\"launch {LaunchCode(uid)}\"";
 
     protected override ScannedGame? ToGame(UninstallEntry e) =>
         IsBlizzard(e) && e.Arg("uid") is { } uid

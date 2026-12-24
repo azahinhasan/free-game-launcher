@@ -39,6 +39,9 @@ public sealed record LaunchTimings
     public SwitchOptions Switch { get; init; } = new();
     /// <summary>Wait after the game ends before switching Steam back.</summary>
     public TimeSpan ReturnDelay { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>How often, and how many times, to ask a just-opened Battle.net again to start the game.</summary>
+    public TimeSpan BattleNetRetry { get; init; } = TimeSpan.FromSeconds(10);
+    public int BattleNetRetries { get; init; } = 6;
 }
 
 /// <summary>Reports at once on the caller's thread; Progress&lt;T&gt; would post later and could arrive after the final status.</summary>
@@ -161,7 +164,9 @@ public sealed class GameLauncher(
         Report(new(game, LaunchState.Starting, $"Starting {game.Title}..."));
         var before = processes.List().Select(p => p.Id).ToHashSet();
         var startedAt = DateTime.UtcNow;
+        var coldBattleNet = game.Source == SourceIds.BattleNet && processes.List("Battle.net").Count == 0;
         Start(game);
+        if (coldBattleNet && BattleNetSource.ClientExe(registry) is { } bnet) await NudgeBattleNetAsync(game, bnet, ct);
 
         var final = s.TrackPlaytime ? await TrackAsync(game, playAccount, before, startedAt, s, ct) : new(game, LaunchState.Finished, $"Started {game.Title}.");
 
@@ -258,6 +263,11 @@ public sealed class GameLauncher(
             processes.Start(steamExe, $"-applaunch {game.SourceId} {game.Arguments}");
             return;
         }
+        if (game.Source == SourceIds.BattleNet && BattleNetSource.ClientExe(registry) is { } bnet)
+        {
+            processes.Start(bnet, BattleNetSource.LaunchArgs(game.SourceId));
+            return;
+        }
         if (game.Source == SourceIds.Riot)
         {
             processes.Start(game.LaunchTarget, $"{RiotSource.LaunchArgs(game.SourceId)} {game.Arguments}".Trim());
@@ -270,6 +280,24 @@ public sealed class GameLauncher(
             processes.Start(game.LaunchTarget);
     }
 
+    /// <summary>A Battle.net that was closed drops --exec while it signs in, so ask again until the game shows up.</summary>
+    async Task NudgeBattleNetAsync(Game game, string exe, CancellationToken ct)
+    {
+        var folder = GameFolder(game);
+        for (var i = 0; i < t.BattleNetRetries; i++)
+        {
+            await Task.Delay(t.BattleNetRetry, ct);
+            if (processes.List().Any(p => Matches(game, p, folder))) return;
+            processes.Start(exe, BattleNetSource.LaunchArgs(game.SourceId));
+        }
+    }
+
+    static string? GameFolder(Game game)
+    {
+        var folder = game.InstallPath ?? (game.ExePath is null ? null : Path.GetDirectoryName(game.ExePath));
+        return folder is null ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+    }
+
     bool Matches(Game game, ProcessInfo p, string? folder)
     {
         if (!string.IsNullOrWhiteSpace(game.ProcessName))
@@ -280,8 +308,7 @@ public sealed class GameLauncher(
 
     async Task<LaunchStatus> TrackAsync(Game game, string? account, HashSet<int> before, DateTime startedAt, AppSettings s, CancellationToken ct)
     {
-        var folder = game.InstallPath ?? (game.ExePath is null ? null : Path.GetDirectoryName(game.ExePath));
-        if (folder is not null) folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+        var folder = GameFolder(game);
 
         // Launcher links return at once and give no process: look for a new one inside the install folder.
         var detectUntil = DateTime.UtcNow + t.DetectTimeout;
