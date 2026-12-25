@@ -396,12 +396,52 @@ public sealed class LibraryDb
         "INSERT INTO sessions (game_id, account_id, started_at, ended_at, result) VALUES ($g, $a, $s, $e, $r)",
         ("$g", gameId), ("$a", accountId), ("$s", Iso(start)), ("$e", Iso(end)), ("$r", result)));
 
-    /// <summary>Replaces the database with a backup copy.</summary>
+    /// <summary>
+    /// The app is closing while a game is tracked: ends its session now, so the time played so far is kept.
+    /// A session shorter than <paramref name="shortest"/> is deleted, as when a game ends.
+    /// </summary>
+    public void EndOpenSessions(DateTime now, TimeSpan shortest)
+    {
+        Exec("DELETE FROM sessions WHERE ended_at IS NULL AND started_at > $c", ("$c", Iso(now - shortest)));
+        Exec("UPDATE sessions SET ended_at = $t, result = 'app closed' WHERE ended_at IS NULL", ("$t", Iso(now)));
+    }
+
+    /// <summary>
+    /// Replaces the database with a backup copy. The backup is checked first; if anything fails after that, the
+    /// database is put back as it was, so a bad file never costs the library.
+    /// </summary>
     public void RestoreFrom(string backupFile)
     {
+        CheckBackup(backupFile);
         SqliteConnection.ClearAllPools();
-        File.Copy(backupFile, FilePath, overwrite: true);
-        Migrate();
+        var undo = FilePath + ".before-restore";
+        File.Copy(FilePath, undo, overwrite: true);
+        try
+        {
+            File.Copy(backupFile, FilePath, overwrite: true);
+            Migrate();
+        }
+        catch
+        {
+            SqliteConnection.ClearAllPools();
+            File.Copy(undo, FilePath, overwrite: true);
+            throw;
+        }
+        finally { File.Delete(undo); }
+    }
+
+    /// <summary>Throws when the file is not a sound library of this app's version or older.</summary>
+    static void CheckBackup(string file)
+    {
+        try
+        {
+            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            c.Open();
+            var version = Convert.ToInt32(Scalar(c, null, "PRAGMA user_version"));
+            if (version < 1 || version > Migrations.Length) throw new InvalidDataException(version < 1 ? "The file is not a library backup." : "The backup was made by a newer version of the app.");
+            if (Scalar(c, null, "PRAGMA quick_check") as string != "ok") throw new InvalidDataException("The backup file is damaged.");
+        }
+        catch (SqliteException e) { throw new InvalidDataException("The file is not a library backup.", e); }
     }
 
     public Task ClearPlaytimeAsync() => Task.Run(() => Exec("DELETE FROM sessions"));

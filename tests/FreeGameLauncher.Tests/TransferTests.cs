@@ -64,4 +64,34 @@ public class TransferTests : IDisposable
         db.RestoreFrom(LibraryTransfer.ListBackups(backups)[0]);
         Assert.Single(await db.GetGamesAsync());
     }
+
+    [Fact]
+    public async Task Restore_OfABadFile_KeepsTheLibrary()
+    {
+        var db = LibraryDb.Open(dir.Combine("lib.db"));
+        await db.AddManualGameAsync("Kept", dir.Write("x.exe", ""));
+
+        Assert.Throws<InvalidDataException>(() => db.RestoreFrom(dir.Write("library-bad.db", "this is not a database")));
+        Assert.Throws<InvalidDataException>(() => db.RestoreFrom(dir.Write("library-empty.db", "")));
+
+        Assert.Equal("Kept", (await db.GetGamesAsync()).Single().Title);
+    }
+
+    [Fact]
+    public async Task ClosingTheApp_KeepsThePlaytimeOfARunningGame()
+    {
+        var db = LibraryDb.Open(dir.Combine("lib.db"));
+        var now = DateTime.UtcNow;
+        var played = await db.AddManualGameAsync("Played", dir.Write("a.exe", ""));
+        var justStarted = await db.AddManualGameAsync("Just started", dir.Write("b.exe", ""));
+        await db.StartSessionAsync(played, null, now.AddHours(-3));
+        await db.StartSessionAsync(justStarted, null, now.AddSeconds(-20));
+
+        db.EndOpenSessions(now, TimeSpan.FromMinutes(1));
+
+        var s = Assert.Single(await db.GetSessionsAsync(played));
+        Assert.Equal(("app closed", 180), (s.Result, (int)Math.Round((s.EndedAt!.Value - s.StartedAt).TotalMinutes)));
+        Assert.Empty(await db.GetSessionsAsync(justStarted)); // shorter than the minimum: not counted, as when a game ends
+        Assert.Equal(0, await db.CloseOpenSessionsAsync());   // nothing left for the next start to zero
+    }
 }

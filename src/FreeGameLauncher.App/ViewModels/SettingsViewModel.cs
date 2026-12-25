@@ -470,7 +470,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             await shell.RefreshAsync();
             shell.Toast.Show("Library restored");
         }
-        catch (Exception e) { Serilog.Log.Warning(e, "Restore failed"); shell.Toast.Show("The backup could not be restored. The library was not changed."); }
+        catch (Exception e)
+        {
+            Serilog.Log.Warning(e, "Restore failed");
+            // A bad file says why (not a backup, damaged, from a newer version).
+            shell.Toast.Show((e is InvalidDataException ? e.Message : "The backup could not be restored.") + " The library was not changed.");
+        }
     }
 
     async Task ExportAsync()
@@ -509,8 +514,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     async Task ResetAsync()
     {
-        if (!await shell.ConfirmAsync("Reset all settings?", "Every setting goes back to its default.", "Reset", "Your games and playtime are kept.", ButtonKind.Danger)) return;
-        shell.SettingsStore.Replace(new AppSettings { FirstRunDone = true, Window = S.Window });
+        if (!await shell.ConfirmAsync("Reset all settings?", "Every setting goes back to its default.", "Reset", "Your games, playtime, game folders and launcher folders are kept.", ButtonKind.Danger)) return;
+        // Folders are where the games are, not preferences: without them the next sync would mark those games as not installed.
+        shell.SettingsStore.Replace(new AppSettings
+        {
+            FirstRunDone = true, Window = S.Window, ScanFolders = S.ScanFolders, NotDuplicates = S.NotDuplicates,
+            Sources = S.Sources.Where(p => !string.IsNullOrWhiteSpace(p.Value.Path)).ToDictionary(p => p.Key, p => new SourceSettings { Path = p.Value.Path }),
+        });
         foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh();
         shell.Toast.Show("Settings reset");
     }

@@ -43,6 +43,9 @@ public sealed partial class MainViewModel : ObservableObject
     List<Game> games = [];
     CancellationTokenSource? launchCts;
     Task<LaunchStatus>? launchTask;
+    /// <summary>An account switch (or Add account) started outside a game launch is running. One at a time, and no Play meanwhile:
+    /// two would close and start the same launcher and edit its login files together.</summary>
+    bool switching;
     TaskCompletionSource<bool>? panelQuestion;
     bool switchedThisLaunch;
     long? launchingId;
@@ -340,6 +343,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     async Task PlayGameAsync(Game game, string? account)
     {
+        if (IsSwitching()) return;
         if (launcher.Current is { IsActive: true } cur)
         {
             switch (cur.State)
@@ -391,6 +395,13 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     DialogButton Close() => new("Close", Run: Launch.Hide);
+
+    /// <summary>True, with a message, while an account switch is running.</summary>
+    bool IsSwitching()
+    {
+        if (switching) Toast.Show("An account is switching. Wait for it to finish.");
+        return switching;
+    }
 
     void ShowProblem(string title, string? text, IEnumerable<DialogButton> buttons) => Launch.Show(title, text, null, buttons, problem: true);
 
@@ -515,7 +526,18 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- switching account without a game (Home's Accounts card, tray, Settings) ----
 
-    public async Task<bool> SwitchSteamAccountAsync(Account a, bool quiet = false)
+    public Task<bool> SwitchSteamAccountAsync(Account a, bool quiet = false) => OneSwitchAsync(() => SteamSwitchAsync(a, quiet));
+
+    /// <summary>Runs one switch at a time; a second one is refused with a message.</summary>
+    async Task<bool> OneSwitchAsync(Func<Task<bool>> run)
+    {
+        if (IsSwitching()) return false;
+        switching = true;
+        try { return await run(); }
+        finally { switching = false; }
+    }
+
+    async Task<bool> SteamSwitchAsync(Account a, bool quiet)
     {
         if (launcher.Current?.IsActive == true) { ShowProblem("A game is starting", "Wait for it to start, then switch.", [Close()]); return false; }
         if (sync.Steam.RunningAppId != 0)
@@ -591,7 +613,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? AccountsChanged;
 
     /// <summary>Home, Settings: one Switch for every launcher.</summary>
-    public Task<bool> SwitchAccountAsync(Account a, bool quiet = false) => a.Source == SourceIds.Steam ? SwitchSteamAccountAsync(a, quiet) : SwitchLauncherAccountAsync(a, quiet);
+    public Task<bool> SwitchAccountAsync(Account a, bool quiet = false) => a.Source == SourceIds.Steam ? SwitchSteamAccountAsync(a, quiet) : OneSwitchAsync(() => SwitchLauncherAccountAsync(a, quiet));
 
     /// <summary>Epic, Battle.net: closes the launcher, signs it in to the account and opens it again.</summary>
     async Task<bool> SwitchLauncherAccountAsync(Account a, bool quiet = false)
@@ -745,7 +767,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (await launcher.RunningGameFromAsync(source) is { } running) { await InfoAsync($"{running} is running", $"Close it first. Adding an account closes {name}."); return; }
         try
         {
-            await switcher.AddAccountAsync();
+            if (!await OneSwitchAsync(async () => { await switcher.AddAccountAsync(); return true; })) return;
             Toast.Show($"Sign in to the other account in {name}");
         }
         catch (SwitchException e) { await InfoAsync(e.Message, e.Advice); }

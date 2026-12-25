@@ -313,7 +313,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        if (window is not null) Vm.FinishForgetting(); // forgotten logins whose Undo time had not ended
+        if (window is not null)
+        {
+            Vm.FinishForgetting(); // forgotten logins whose Undo time had not ended
+            // A game still being tracked: keep the time played so far. Left open, the next start would count it as nothing.
+            try { Services.GetRequiredService<LibraryDb>().EndOpenSessions(DateTime.UtcNow, TimeSpan.FromMinutes(Settings.Current.IgnoreShort)); }
+            catch (Exception ex) { Log.Warning(ex, "Could not save the playtime of the running game"); }
+        }
         watcher?.Dispose();
         hotkey?.Dispose();
         tray?.Dispose();
