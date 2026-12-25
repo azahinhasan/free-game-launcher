@@ -66,7 +66,7 @@ public sealed partial class AccountsViewModel : ObservableObject
     public async Task ReloadAsync()
     {
         var all = await shell.Db.GetAccountsAsync(true);
-        var avatars = shell.Sync.Steam.Path is { } steamPath ? Path.Combine(steamPath, "config", "avatarcache") : null;
+        var avatars = AvatarDir(shell);
         cards = shell.AccountLaunchers().Select(source =>
         {
             var mine = shell.AccountsOf(source);
@@ -122,6 +122,27 @@ public sealed partial class AccountsViewModel : ObservableObject
         return b;
     }
 
+    /// <summary>Steam's folder of account pictures on this PC, or null.</summary>
+    internal static string? AvatarDir(MainViewModel shell) => shell.Sync.Steam.Path is { } steamPath ? Path.Combine(steamPath, "config", "avatarcache") : null;
+
+    /// <summary>The account's picture: Steam keeps a copy of each one on this PC. Null for other launchers.</summary>
+    internal static ImageSource? Avatar(Account account, string? avatarDir, int pixels)
+    {
+        if (account.Source != SourceIds.Steam || avatarDir is null || Path.Combine(avatarDir, account.SourceAccountId + ".png") is not { } file || !File.Exists(file)) return null;
+        try
+        {
+            var img = new BitmapImage();
+            img.BeginInit();
+            img.CacheOption = BitmapCacheOption.OnLoad;
+            img.DecodePixelWidth = pixels;
+            img.UriSource = new Uri(file);
+            img.EndInit();
+            img.Freeze();
+            return img;
+        }
+        catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>The account's colour, or one picked from its id so it stays the same every time.</summary>
     internal static string ColourOf(Account a) =>
         a.Colour is { } c && Palette.Contains(c, StringComparer.OrdinalIgnoreCase) ? c : Palette[a.SourceAccountId.Sum(ch => ch) % Palette.Length];
@@ -173,22 +194,7 @@ public sealed partial class AccountRowViewModel : ObservableObject
         IsSignedIn = Shell.IsSignedIn(account);
         NeedsSignIn = !IsSignedIn && Shell.NeedsSignIn(account);
         Colour = AccountsViewModel.ColourBrush(AccountsViewModel.ColourOf(account));
-        // Steam keeps a copy of each account's picture on this PC.
-        if (account.Source == SourceIds.Steam && !page.HideNames && avatarDir is not null && Path.Combine(avatarDir, account.SourceAccountId + ".png") is var file && File.Exists(file))
-        {
-            try
-            {
-                var img = new BitmapImage();
-                img.BeginInit();
-                img.CacheOption = BitmapCacheOption.OnLoad;
-                img.DecodePixelWidth = 76;
-                img.UriSource = new Uri(file);
-                img.EndInit();
-                img.Freeze();
-                Picture = img;
-            }
-            catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { Picture = null; }
-        }
+        if (!page.HideNames) Picture = AccountsViewModel.Avatar(account, avatarDir, 76);
     }
 
     public Account Account { get; }

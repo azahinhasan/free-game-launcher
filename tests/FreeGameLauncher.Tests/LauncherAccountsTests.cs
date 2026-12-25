@@ -172,6 +172,7 @@ public class LauncherAccountLaunchTests : IDisposable
         public string? ActiveId() => Active;
         public IReadOnlyList<LauncherAccount> Saved() => [new("a", "A", "A"), new("b", "B", "B")];
         public Task SwitchAsync(string id, bool openLauncher, CancellationToken ct = default) { Switched.Add(id); Active = id; return Task.CompletedTask; }
+        public void Open() { }
     }
 
     sealed class Prompts : ILaunchPrompts

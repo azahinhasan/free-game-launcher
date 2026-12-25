@@ -15,7 +15,7 @@ using Microsoft.Win32;
 
 namespace FreeGameLauncher.App.ViewModels;
 
-public enum Tab { Home, Library, Deals, Settings }
+public enum Tab { Home, Library, Launchers, Deals, Settings }
 
 /// <summary>An entry of the right-click menu. Null Label is a separator.</summary>
 public sealed record MenuEntry(string? Label, Func<Task>? Run = null)
@@ -53,6 +53,7 @@ public sealed partial class MainViewModel : ObservableObject
         Home = new HomeViewModel(this);
         Library = new LibraryViewModel(this);
         Deals = new DealsViewModel(this);
+        Launchers = new LaunchersViewModel(this);
         launcher.StatusChanged += st => Application.Current.Dispatcher.Invoke(() => OnLaunchStatus(st));
         settings.Changed += () =>
         {
@@ -85,6 +86,7 @@ public sealed partial class MainViewModel : ObservableObject
     public HomeViewModel Home { get; }
     public LibraryViewModel Library { get; }
     public DealsViewModel Deals { get; }
+    public LaunchersViewModel Launchers { get; }
     public NoGamesViewModel NoGames { get; } = new();
     SettingsViewModel? settingsPage;
 
@@ -93,12 +95,13 @@ public sealed partial class MainViewModel : ObservableObject
     public partial object? Page { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsHome), nameof(IsLibrary), nameof(IsDeals), nameof(IsSettings))]
+    [NotifyPropertyChangedFor(nameof(IsHome), nameof(IsLibrary), nameof(IsLaunchers), nameof(IsDeals), nameof(IsSettings))]
     public partial Tab? CurrentTab { get; set; }
 
     public bool ShowTabs => Page is not SetupViewModel;
     public bool IsHome { get => CurrentTab == Tab.Home; set { if (value) Navigate(Tab.Home); } }
     public bool IsLibrary { get => CurrentTab == Tab.Library; set { if (value) Navigate(Tab.Library); } }
+    public bool IsLaunchers { get => CurrentTab == Tab.Launchers; set { if (value) Navigate(Tab.Launchers); } }
     public bool IsDeals { get => CurrentTab == Tab.Deals; set { if (value) Navigate(Tab.Deals); } }
     /// <summary>Settings, "Show the Deals page".</summary>
     public bool ShowDeals => Settings.DealsEnabled;
@@ -123,6 +126,11 @@ public sealed partial class MainViewModel : ObservableObject
             case Tab.Library when HasGames:
                 Library.ApplyFilter();
                 Page = Library;
+                break;
+            case Tab.Launchers:
+                Launchers.Reload(sort: true);
+                Page = Launchers;
+                _ = RefreshLauncherAccountsAsync(); // someone may have signed in elsewhere; reloads the page when so
                 break;
             case Tab.Deals:
                 Page = Deals;
@@ -583,10 +591,10 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? AccountsChanged;
 
     /// <summary>Home, Settings: one Switch for every launcher.</summary>
-    public Task<bool> SwitchAccountAsync(Account a) => a.Source == SourceIds.Steam ? SwitchSteamAccountAsync(a) : SwitchLauncherAccountAsync(a);
+    public Task<bool> SwitchAccountAsync(Account a, bool quiet = false) => a.Source == SourceIds.Steam ? SwitchSteamAccountAsync(a, quiet) : SwitchLauncherAccountAsync(a, quiet);
 
     /// <summary>Epic, Battle.net: closes the launcher, signs it in to the account and opens it again.</summary>
-    async Task<bool> SwitchLauncherAccountAsync(Account a)
+    async Task<bool> SwitchLauncherAccountAsync(Account a, bool quiet = false)
     {
         var launcherName = SourceIds.DisplayName(a.Source);
         var name = NameOf(a);
@@ -605,7 +613,7 @@ public sealed partial class MainViewModel : ObservableObject
             await db.TouchAccountAsync(a.Source, a.SourceAccountId);
             needsSignIn.Remove((a.Source, a.SourceAccountId));
             Launch.Hide();
-            Toast.Show($"{launcherName} is signed in to {name}");
+            if (!quiet) Toast.Show($"{launcherName} is signed in to {name}");
             ok = true;
         }
         catch (SwitchException e)
@@ -627,6 +635,42 @@ public sealed partial class MainViewModel : ObservableObject
     public IReadOnlyList<string> AccountLaunchers() =>
         new[] { SourceIds.Steam, SourceIds.Epic, SourceIds.Ea, SourceIds.Riot, SourceIds.Ubisoft, SourceIds.BattleNet }
             .Where(s => s == SourceIds.Steam ? sync.Steam.IsInstalled : launcherAccounts.For(s) is not null).ToList();
+
+    /// <summary>Launchers the Launchers page can open: those with accounts, and GOG Galaxy (it has no account switching).</summary>
+    public IReadOnlyList<string> OpenableLaunchers() =>
+        [.. AccountLaunchers(), .. FreeGameLauncher.Core.Sources.GogSource.ClientExe(registry) is null ? Array.Empty<string>() : [SourceIds.Gog]];
+
+    /// <summary>Opens the launcher as it is, with whatever account it has.</summary>
+    public void OpenLauncher(string source)
+    {
+        try
+        {
+            if (source == SourceIds.Steam) WindowsIntegration.Open("steam://open/main");
+            else if (source == SourceIds.Gog && FreeGameLauncher.Core.Sources.GogSource.ClientExe(registry) is { } gog) processes.Start(gog);
+            else if (launcherAccounts.For(source) is { } l) l.Open();
+            else { Toast.Show($"{SourceIds.DisplayName(source)} was not found."); return; }
+            Toast.Show($"Opening {SourceIds.DisplayName(source)}");
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Serilog.Log.Warning(e, "Could not open {Launcher}", source);
+            Toast.Show($"{SourceIds.DisplayName(source)} could not be opened.");
+        }
+    }
+
+    /// <summary>
+    /// The Launchers page: opens the launcher signed in to this account. Signed in already: only opens it.
+    /// An expired login: the steps to sign in again. Else switches, which opens the launcher.
+    /// </summary>
+    public async Task OpenAsAsync(Account a)
+    {
+        if (IsSignedIn(a)) { OpenLauncher(a.Source); return; }
+        if (NeedsSignIn(a)) { await AddAccountAsync(a.Source); return; }
+        // Steam may start minimised to the tray after a switch (a setting); here the person asked to see it.
+        if (!await SwitchAccountAsync(a, quiet: true)) return;
+        if (a.Source == SourceIds.Steam) OpenUrl("steam://open/main");
+        Toast.Show($"{SourceIds.DisplayName(a.Source)} is open as {NameOf(a)}");
+    }
 
     public static string Badge(string source) => source switch
     {

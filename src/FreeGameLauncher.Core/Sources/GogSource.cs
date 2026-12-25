@@ -9,6 +9,11 @@ public sealed class GogSource(IRegistry registry, string? launcherDir = null) : 
 
     public string Id => SourceIds.Gog;
 
+    /// <summary>GOG Galaxy's exe, from the folder its installer notes in the registry, or null when Galaxy is not installed.</summary>
+    public static string? ClientExe(IRegistry registry) =>
+        registry.GetValueAnyView(Hive.LocalMachine, @"SOFTWARE\GOG.com\GalaxyClient\paths", "client") is string dir
+        && Path.Combine(dir, "GalaxyClient.exe") is var exe && File.Exists(exe) ? exe : null;
+
     IEnumerable<(string Key, string Id)> Entries() =>
         Keys.SelectMany(k => registry.GetSubKeyNamesAnyView(Hive.LocalMachine, k).Select(id => (k, id)))
             .DistinctBy(e => e.id);

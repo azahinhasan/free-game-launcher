@@ -21,6 +21,8 @@ public interface ILauncherAccounts
     IReadOnlyList<LauncherAccount> Saved();
     /// <summary>Closes the launcher (a game from it must not be running) and signs it in to the account. Opens it again when asked.</summary>
     Task SwitchAsync(string id, bool openLauncher, CancellationToken ct = default);
+    /// <summary>Opens the launcher as it is, with whatever account it has.</summary>
+    void Open();
 }
 
 /// <summary>The launchers the app can switch accounts in, by source id.</summary>
@@ -102,8 +104,10 @@ public sealed class BattleNetAccounts(IProcesses processes, string configFile, s
             var f = Path.Combine(cookiesDir, name);
             if (File.Exists(f)) File.Delete(f);
         }
-        if (openLauncher) processes.Start("battlenet://");
+        if (openLauncher) Open();
     }
+
+    public void Open() => processes.Start("battlenet://");
 }
 
 /// <summary>
@@ -126,7 +130,7 @@ public abstract class SavedSignInAccounts(IProcesses processes, ICredentialStore
     protected virtual string? CredentialTarget => null;
     /// <summary>The signed-in account, or null when signed out.</summary>
     protected abstract (string Id, string Display)? ReadActive();
-    protected abstract void OpenLauncher();
+    public abstract void Open();
     /// <summary>After the sign-in files are put in place (null: signed out). Ubisoft notes who it is, as its files do not say.</summary>
     protected virtual void SignedInAs(string? id) { }
 
@@ -218,7 +222,7 @@ public abstract class SavedSignInAccounts(IProcesses processes, ICredentialStore
                 throw;
             }
         }
-        if (openLauncher) OpenLauncher();
+        if (openLauncher) Open();
     }
 
     /// <summary>Saves the signed-in account, then signs the launcher out and opens it, so another account can sign in and be saved.</summary>
@@ -227,7 +231,7 @@ public abstract class SavedSignInAccounts(IProcesses processes, ICredentialStore
         await CloseAsync(ct);
         SaveActive();
         PutInPlace(null);
-        OpenLauncher();
+        Open();
     }
 
     /// <summary>Deletes this app's saved sign-in for the account. The launcher itself is not changed.</summary>
@@ -250,7 +254,7 @@ public sealed class EpicAccounts(IProcesses processes, ICredentialStore credenti
     protected override IReadOnlyList<string> LauncherProcesses => ["EpicGamesLauncher", "EpicWebHelper"];
     protected override IReadOnlyList<string> SignInPaths => [authDir];
     protected override string? CredentialTarget => Credential;
-    protected override void OpenLauncher() => Processes.Start("com.epicgames.launcher://store");
+    public override void Open() => Processes.Start("com.epicgames.launcher://store");
 
     /// <summary>From Epic's own encrypted access token, and the name in auth.json.</summary>
     protected override (string Id, string Display)? ReadActive()
@@ -288,7 +292,7 @@ public sealed class UbisoftAccounts(IProcesses processes, ICredentialStore crede
     protected override IReadOnlyList<string> SignInPaths =>
         [.. new[] { "ConnectSecureStorage.dat", "user.dat", "user.vdat", "settings.yaml" }.Select(f => Path.Combine(dataDir, f))];
 
-    protected override void OpenLauncher()
+    public override void Open()
     {
         if (launcherDir is not null && Path.Combine(launcherDir, "upc.exe") is var exe && File.Exists(exe)) Processes.Start(exe);
         else Processes.Start("uplay://");
@@ -366,7 +370,7 @@ public sealed class RiotAccounts(IProcesses processes, ICredentialStore credenti
         Path.Combine(clientDataDir, "Config", "RiotClientSettings.yaml"),
     ];
 
-    protected override void OpenLauncher()
+    public override void Open()
     {
         if (clientExe is not null && File.Exists(clientExe)) Processes.Start(clientExe);
     }
@@ -415,7 +419,7 @@ public sealed class EaAccounts(IProcesses processes, ICredentialStore credential
     protected override IReadOnlyList<string> LauncherProcesses => ["EADesktop", "EACefSubProcess", "EALocalHostSvc"];
     protected override IReadOnlyList<string> SignInPaths => [Cookie];
 
-    protected override void OpenLauncher()
+    public override void Open()
     {
         if (exe is not null && File.Exists(exe)) Processes.Start(exe);
         else Processes.Start("origin2://");

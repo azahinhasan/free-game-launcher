@@ -56,6 +56,25 @@ public sealed record Account(string Source, string SourceAccountId, string Login
     public bool SameNameAsAnother { get; init; }
     public string Name => SameNameAsAnother ? $"{BaseName} ({LoginName})" : BaseName;
 
+    /// <summary>
+    /// The letter on each account's colour: its first letter, or, when another account starts the same, the first letter
+    /// where the two names differ ("EA main" and "EA shooters" give M and S).
+    /// </summary>
+    public static IReadOnlyList<string> Initials(IReadOnlyList<string> names) => names.Select((name, i) =>
+    {
+        if (name.Length == 0) return "?";
+        var at = 0;
+        for (var j = 0; j < names.Count; j++)
+        {
+            if (j == i || names[j].Length == 0 || char.ToUpperInvariant(names[j][0]) != char.ToUpperInvariant(name[0])) continue;
+            var same = 0;
+            while (same < name.Length && same < names[j].Length && char.ToUpperInvariant(name[same]) == char.ToUpperInvariant(names[j][same])) same++;
+            at = Math.Max(at, same);
+        }
+        // Equal names, or the difference is a space or a sign: the first letter is the best there is.
+        return (at < name.Length && char.IsLetterOrDigit(name[at]) ? name[at] : name[0]).ToString().ToUpperInvariant();
+    }).ToList();
+
     /// <summary>Marks accounts of one launcher whose names would look the same.</summary>
     public static List<Account> TellApart(IEnumerable<Account> accounts)
     {

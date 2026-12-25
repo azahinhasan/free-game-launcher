@@ -43,4 +43,13 @@ public class DuplicatesTests
 
         Assert.Equal(["Potato (potato_tl)", "Potato (azahin)", "Solo"], list.Select(a => a.Name));
     }
+
+    [Theory]
+    [InlineData("River_Fox,Comet01", "R,C")]                // different first letters: the first letter
+    [InlineData("EA main,EA shooters", "M,S")]             // same start: the first letter that differs
+    [InlineData("RiverFox,RiverFox,Night Heron", "R,R,N")] // equal names: nothing differs, so the first letter
+    [InlineData("Fox,Fox two", "F,F")]                     // one name ends, or a space differs: the first letter
+    [InlineData("fox1,Fox2,", "1,2,?")]                    // capitals do not count as a difference; an empty name
+    public void Account_Initials_TellNamesApart(string names, string expected) =>
+        Assert.Equal(expected.Split(','), Account.Initials(names.Split(',')));
 }

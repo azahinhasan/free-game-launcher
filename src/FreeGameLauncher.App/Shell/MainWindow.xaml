@@ -13,12 +13,14 @@
   <Window.InputBindings>
     <KeyBinding Gesture="Ctrl+D1" Command="{Binding GoCommand}" CommandParameter="Home" />
     <KeyBinding Gesture="Ctrl+D2" Command="{Binding GoCommand}" CommandParameter="Library" />
-    <KeyBinding Gesture="Ctrl+D3" Command="{Binding GoCommand}" CommandParameter="Deals" />
-    <KeyBinding Gesture="Ctrl+D4" Command="{Binding GoCommand}" CommandParameter="Settings" />
+    <KeyBinding Gesture="Ctrl+D3" Command="{Binding GoCommand}" CommandParameter="Launchers" />
+    <KeyBinding Gesture="Ctrl+D4" Command="{Binding GoCommand}" CommandParameter="Deals" />
+    <KeyBinding Gesture="Ctrl+D5" Command="{Binding GoCommand}" CommandParameter="Settings" />
     <KeyBinding Gesture="Ctrl+NumPad1" Command="{Binding GoCommand}" CommandParameter="Home" />
     <KeyBinding Gesture="Ctrl+NumPad2" Command="{Binding GoCommand}" CommandParameter="Library" />
-    <KeyBinding Gesture="Ctrl+NumPad3" Command="{Binding GoCommand}" CommandParameter="Deals" />
-    <KeyBinding Gesture="Ctrl+NumPad4" Command="{Binding GoCommand}" CommandParameter="Settings" />
+    <KeyBinding Gesture="Ctrl+NumPad3" Command="{Binding GoCommand}" CommandParameter="Launchers" />
+    <KeyBinding Gesture="Ctrl+NumPad4" Command="{Binding GoCommand}" CommandParameter="Deals" />
+    <KeyBinding Gesture="Ctrl+NumPad5" Command="{Binding GoCommand}" CommandParameter="Settings" />
     <KeyBinding Key="F5" Command="{Binding F5Command}" />
   </Window.InputBindings>
 
@@ -36,8 +38,9 @@
                   KeyboardNavigation.DirectionalNavigation="Cycle">
         <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Home" IsChecked="{Binding IsHome}" ToolTip="Home (Ctrl+1)" />
         <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Library" IsChecked="{Binding IsLibrary}" ToolTip="Library (Ctrl+2)" />
+        <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Launchers" IsChecked="{Binding IsLaunchers}" ToolTip="Open a launcher with the account you choose (Ctrl+3)" />
         <!-- The dot: a free game not seen yet -->
-        <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" IsChecked="{Binding IsDeals}" ToolTip="Deals (Ctrl+3)"
+        <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" IsChecked="{Binding IsDeals}" ToolTip="Deals (Ctrl+4)"
                      Visibility="{Binding ShowDeals, Converter={x:Static vm:Converters.Vis}}"
                      AutomationProperties.Name="Deals" AutomationProperties.ItemStatus="{Binding Deals.DotStatus}">
           <StackPanel Orientation="Horizontal">
@@ -46,7 +49,7 @@
                      Visibility="{Binding Deals.HasNewFree, Converter={x:Static vm:Converters.Vis}}" />
           </StackPanel>
         </RadioButton>
-        <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Settings" IsChecked="{Binding IsSettings}" ToolTip="Settings (Ctrl+4)" />
+        <RadioButton Style="{StaticResource MainTab}" GroupName="MainTabs" Content="Settings" IsChecked="{Binding IsSettings}" ToolTip="Settings (Ctrl+5)" />
       </StackPanel>
       <TextBox x:Name="SearchBox" Grid.Column="3" Style="{StaticResource Field}" Width="260" Height="36" Margin="0,0,24,0" VerticalAlignment="Center"
                Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=150}" Tag="Search games   Ctrl K"
