@@ -12,6 +12,9 @@ public class SteamSourceTests
         f.Manifest(f.SteamPath, "10", "Game One");
         f.Manifest(f.Library2, "20", "Game Two", stateFlags: 6); // installed + update required
         f.Manifest(f.Library2, "30", "Downloading", stateFlags: 1026);
+        // Being updated: installed before, and its folder is there. It stays in the library.
+        f.Manifest(f.Library2, "60", "Updating", stateFlags: 1026, lastUpdated: 1700000000);
+        Directory.CreateDirectory(Path.Combine(f.Library2, "steamapps", "common", "Updating"));
         f.Manifest(f.SteamPath, "228980", "Steamworks Common Redistributables");
         f.Manifest(f.SteamPath, "40", "Proton 9.0");
         f.Dir.Write("Steam/steamapps/appmanifest_50.acf", "this is { not valid");
@@ -19,7 +22,7 @@ public class SteamSourceTests
         var r = await new SteamSource(f.Steam).ScanAsync(default);
 
         Assert.True(r.Completed);
-        Assert.Equal(["10", "20"], r.Games.Select(g => g.SourceId).Order());
+        Assert.Equal(["10", "20", "60"], r.Games.Select(g => g.SourceId).Order());
         Assert.Single(r.Warnings);
         Assert.Equal("steam://rungameid/10", r.Games.Single(g => g.SourceId == "10").LaunchTarget);
     }

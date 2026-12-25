@@ -7,8 +7,9 @@ namespace FreeGameLauncher.Core.Deals;
 /// <summary>
 /// What one source last gave: its offers, when it last answered, the last error (null when the last try worked),
 /// and, after a "too many requests" reply, the time before which it must not be asked again.
+/// AutoRetryAt: after any other failure, the time before which the app does not ask again by itself (Refresh still asks).
 /// </summary>
-public sealed record SourceState(List<GameOffer> Offers, DateTimeOffset? UpdatedAt, string? Error, DateTimeOffset? RetryAfter = null);
+public sealed record SourceState(List<GameOffer> Offers, DateTimeOffset? UpdatedAt, string? Error, DateTimeOffset? RetryAfter = null, DateTimeOffset? AutoRetryAt = null);
 
 /// <summary>
 /// Fetches the deals sources, keeps the last good results in deals.json, and joins them. The page talks only to this.
@@ -24,6 +25,8 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
     DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
     public static readonly TimeSpan FreeGamesEvery = TimeSpan.FromHours(6), DiscountsEvery = TimeSpan.FromHours(3), SalesEvery = TimeSpan.FromDays(1);
+    /// <summary>A source that failed is not asked again by itself for this long: a source that stays broken was asked every few minutes for ever.</summary>
+    public static readonly TimeSpan FailedRetry = TimeSpan.FromMinutes(30);
 
     /// <summary>
     /// True when a source should be asked again: never asked, or asked longer ago than <paramref name="every"/>.
@@ -32,7 +35,7 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
     public static bool IsDue(IReadOnlyDictionary<string, SourceState> saved, string id, TimeSpan every, DateTimeOffset now)
     {
         if (saved.GetValueOrDefault(id) is not { } s) return true;
-        if (s.RetryAfter > now) return false;
+        if (s.RetryAfter > now || s.AutoRetryAt > now) return false;
         if (s.UpdatedAt is not { } t || now - t >= every) return true;
         return s.Offers.SelectMany(o => new[] { o.StartsAt, o.EndsAt }).Any(b => b?.AddMinutes(2) is { } due && due > t && due <= now);
     }
@@ -94,7 +97,7 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
             }
             saved[id] = new SourceState(offers, Now, null);
         }
-        catch (Exception e) when (IsFetchError(e, ct)) { saved[id] = new SourceState(old?.Offers ?? [], old?.UpdatedAt, e.Message, retryAfter); }
+        catch (Exception e) when (IsFetchError(e, ct)) { saved[id] = new SourceState(old?.Offers ?? [], old?.UpdatedAt, e.Message, retryAfter, Now + FailedRetry); }
     }
 
     /// <summary>
@@ -175,7 +178,7 @@ public sealed class DealsService(string folder, HttpClient http, Func<DateTimeOf
             }
             catch (Exception e) when (IsFetchError(e, ct) || e is FormatException or InvalidDataException)
             {
-                saved[SaleCalendarSource.Id] = new SourceState([], old?.UpdatedAt, e.Message);
+                saved[SaleCalendarSource.Id] = new SourceState([], old?.UpdatedAt, e.Message, AutoRetryAt: Now + FailedRetry);
             }
             Save(saved);
             return Sales();

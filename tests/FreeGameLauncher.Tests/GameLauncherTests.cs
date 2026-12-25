@@ -195,6 +195,34 @@ public class GameLauncherTests : IDisposable
         Assert.Equal(SteamInstall.ToAccountId(SteamFixture.IdA), f.Steam.ActiveAccountId);
     }
 
+    [Fact]
+    public async Task ReturnToPreviousAccount_WithTrackingOff_WaitsUntilSteamSaysTheGameEnded()
+    {
+        settings.ReturnToAccount = AppSettings.ReturnToPrevious;
+        settings.TrackPlaytime = false;
+        StartFakeSteam();
+        var g = await AddSteamGame("10", SteamFixture.IdB);
+        void Running(int appId) => f.Registry.Set(Hive.CurrentUser, SteamInstall.RegKey, "RunningAppID", appId);
+        // Steam says the game runs a moment after its link is opened, and for 150 ms.
+        procs.OnStart += async (target, args) =>
+        {
+            if (target != g.LaunchTarget) return;
+            await Task.Delay(30);
+            Running(10);
+            await Task.Delay(150);
+            Running(0);
+        };
+        var switchedBackWhileRunning = false;
+        launcher.StatusChanged += s => { if (s.Message.StartsWith("Returning") && f.Steam.RunningAppId != 0) switchedBackWhileRunning = true; };
+        var started = DateTime.UtcNow;
+
+        await launcher.LaunchAsync(g);
+
+        Assert.False(switchedBackWhileRunning);
+        Assert.True(DateTime.UtcNow - started > TimeSpan.FromMilliseconds(150)); // it waited for the game, not only for the start
+        Assert.Equal(SteamInstall.ToAccountId(SteamFixture.IdA), f.Steam.ActiveAccountId);
+    }
+
     sealed class FakePrompts : ILaunchPrompts
     {
         public string? Choose { get; set; }

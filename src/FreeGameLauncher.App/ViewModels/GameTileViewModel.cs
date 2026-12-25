@@ -13,8 +13,10 @@ public sealed record TileContext(string? AccountName, bool WillSwitch, LaunchSta
 /// <summary>One game as shown on a cover, on Home's large game and in the details panel.</summary>
 public sealed partial class GameTileViewModel(Game game, CoverService covers, int decodeWidth) : ObservableObject
 {
-    ImageSource? cover, hero;
-    bool coverRequested, heroRequested;
+    // Weak: a picture stays in memory while a cover on screen shows it. Scrolled away, Windows may free it, and it is
+    // loaded again when the cover comes back. Held for good, a large library kept hundreds of MB.
+    WeakReference<ImageSource>? cover, hero;
+    bool coverLoading, heroLoading, noCover, noHero;
     TileContext ctx = new(null, false, null);
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
@@ -80,8 +82,9 @@ public sealed partial class GameTileViewModel(Game game, CoverService covers, in
     {
         get
         {
-            if (!coverRequested) { coverRequested = true; _ = LoadCoverAsync(); }
-            return cover;
+            if (cover is not null && cover.TryGetTarget(out var c)) return c;
+            if (!coverLoading && !noCover) { coverLoading = true; _ = LoadCoverAsync(); }
+            return null;
         }
     }
 
@@ -92,23 +95,28 @@ public sealed partial class GameTileViewModel(Game game, CoverService covers, in
     {
         get
         {
-            if (!heroRequested) { heroRequested = true; _ = LoadHeroAsync(); }
-            return hero ?? Cover;
+            if (hero is not null && hero.TryGetTarget(out var h)) return h;
+            if (!heroLoading && !noHero) { heroLoading = true; _ = LoadHeroAsync(); }
+            return Cover;
         }
     }
 
     async Task LoadCoverAsync()
     {
-        cover = await covers.LoadAsync(Game, decodeWidth);
+        var picture = await covers.LoadAsync(Game, decodeWidth);
+        (cover, noCover, coverLoading) = (picture is null ? null : new(picture), picture is null, false);
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(HasCover));
         if (hero is null) OnPropertyChanged(nameof(Hero));
+        GC.KeepAlive(picture); // until the views above have taken it
     }
 
     async Task LoadHeroAsync()
     {
-        hero = await covers.LoadAsync(Game, CoverService.Kind.Hero, 1280);
-        OnPropertyChanged(nameof(Hero));
+        var picture = await covers.LoadAsync(Game, CoverService.Kind.Hero, 1280);
+        (hero, noHero, heroLoading) = (picture is null ? null : new(picture), picture is null, false);
+        if (picture is not null) OnPropertyChanged(nameof(Hero));
+        GC.KeepAlive(picture);
     }
 
     /// <summary>Takes fresh data for the same game; reloads the pictures only if they may have changed.</summary>
@@ -117,7 +125,7 @@ public sealed partial class GameTileViewModel(Game game, CoverService covers, in
         var coverChanged = g.CustomCover != Game.CustomCover;
         Game = g;
         ctx = context;
-        if (coverChanged) { coverRequested = false; cover = null; }
+        if (coverChanged) { cover = null; noCover = false; }
         OnPropertyChanged(string.Empty);
     }
 

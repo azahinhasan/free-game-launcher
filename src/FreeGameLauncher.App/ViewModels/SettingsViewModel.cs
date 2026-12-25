@@ -348,7 +348,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         foreach (var src in shell.Sync.AllSources())
         {
             if (src.Id == SourceIds.Folder) continue; // game folders live under Library and sync
-            var st = await src.DetectAsync(default);
+            var st = await Task.Run(() => src.DetectAsync(default));
             var id = src.Id;
             var cfg = S.Source(id);
             var n = shell.Shown.Count(t => t.Game.Source == id);

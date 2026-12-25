@@ -48,7 +48,7 @@ public sealed class SteamFixture : IDisposable
             """);
     }
 
-    public void Manifest(string library, string appId, string name, int stateFlags = 4, string? lastOwner = null) =>
+    public void Manifest(string library, string appId, string name, int stateFlags = 4, string? lastOwner = null, long lastUpdated = 0) =>
         Dir.Write(Path.Combine(library, "steamapps", $"appmanifest_{appId}.acf"), $$"""
             "AppState"
             {
@@ -57,6 +57,7 @@ public sealed class SteamFixture : IDisposable
                 "StateFlags" "{{stateFlags}}"
                 "installdir" "{{name}}"
                 "SizeOnDisk" "1000"
+                "LastUpdated" "{{lastUpdated}}"
                 {{(lastOwner is null ? "" : $"\"LastOwner\" \"{lastOwner}\"")}}
             }
             """);

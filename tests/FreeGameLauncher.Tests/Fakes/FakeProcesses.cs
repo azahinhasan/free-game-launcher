@@ -29,5 +29,8 @@ public sealed class FakeProcesses : IProcesses
         OnStart?.Invoke(target, arguments);
     }
 
+    /// <summary>A launcher that is asked to close does: tests do not wait for the time a real one is given.</summary>
+    public void CloseWindow(int id) => Kill(id);
+
     public void Kill(int id) { lock (Running) Running.RemoveAll(p => p.Id == id); }
 }

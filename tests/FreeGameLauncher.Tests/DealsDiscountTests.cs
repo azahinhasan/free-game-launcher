@@ -74,6 +74,24 @@ public class DealsDiscountTests
     }
 
     [Fact]
+    public async Task AFailedSourceIsNotAskedAgainByItselfForHalfAnHour()
+    {
+        using var dir = new TempDir();
+        var now = Day;
+        var http = new FakeHttp(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        var deals = new DealsService(dir.Path, new HttpClient(http), () => now);
+
+        var saved = await deals.RefreshFreeGamesAsync(default);
+        Assert.False(DealsService.IsDue(saved, EpicFreeGamesSource.Id, DealsService.FreeGamesEvery, now.AddMinutes(29)));
+        Assert.True(DealsService.IsDue(saved, EpicFreeGamesSource.Id, DealsService.FreeGamesEvery, now.AddMinutes(31)));
+
+        // Refresh pressed by the user still asks at once.
+        var calls = http.Calls;
+        await deals.RefreshFreeGamesAsync(default);
+        Assert.True(http.Calls > calls);
+    }
+
+    [Fact]
     public async Task TooManyRequestsWaitsForRetryAfter()
     {
         using var dir = new TempDir();

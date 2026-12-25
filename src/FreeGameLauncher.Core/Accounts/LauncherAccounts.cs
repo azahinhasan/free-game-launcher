@@ -44,6 +44,10 @@ public sealed class LauncherAccountSet(IReadOnlyList<ILauncherAccounts> launcher
     /// <summary>Closes processes by name and waits until they are gone.</summary>
     internal static async Task CloseAsync(IProcesses processes, string launcher, IReadOnlyList<string> names, CancellationToken ct)
     {
+        // Ask first and give it 3 seconds: a launcher killed at once may be uploading a cloud save or writing a download.
+        foreach (var p in names.SelectMany(n => processes.List(n))) processes.CloseWindow(p.Id);
+        for (var i = 0; i < 6 && names.Any(n => processes.List(n).Count > 0); i++) await Task.Delay(500, ct);
+
         for (var i = 0; i < 30; i++)
         {
             var running = names.SelectMany(n => processes.List(n)).ToList();
@@ -133,6 +137,18 @@ public abstract class SavedSignInAccounts(IProcesses processes, ICredentialStore
     public abstract void Open();
     /// <summary>After the sign-in files are put in place (null: signed out). Ubisoft notes who it is, as its files do not say.</summary>
     protected virtual void SignedInAs(string? id) { }
+    /// <summary>
+    /// The launcher holds a sign-in, but nothing says whose. Switching would delete it unsaved, so the switch is refused.
+    /// Only for launchers whose files do not name the account (Ubisoft Connect).
+    /// </summary>
+    protected virtual bool SignedInAsUnknown => false;
+
+    void RefuseAnUnknownSignIn()
+    {
+        if (SignedInAsUnknown)
+            throw new SwitchException($"{LauncherName} is signed in, but the app cannot tell to which account.",
+                $"Open {LauncherName} once and close it again, so it notes who is signed in. Then try again.");
+    }
 
     sealed record Snapshot(string Id, string Display, Dictionary<string, byte[]> Files, StoredCredential? Credential);
 
@@ -202,6 +218,7 @@ public abstract class SavedSignInAccounts(IProcesses processes, ICredentialStore
 
     public async Task SwitchAsync(string id, bool openLauncher, CancellationToken ct = default)
     {
+        RefuseAnUnknownSignIn();
         await CloseAsync(ct);
         var current = ActiveId();
         if (current != id)
@@ -228,6 +245,7 @@ public abstract class SavedSignInAccounts(IProcesses processes, ICredentialStore
     /// <summary>Saves the signed-in account, then signs the launcher out and opens it, so another account can sign in and be saved.</summary>
     public async Task AddAccountAsync(CancellationToken ct = default)
     {
+        RefuseAnUnknownSignIn();
         await CloseAsync(ct);
         SaveActive();
         PutInPlace(null);
@@ -298,6 +316,8 @@ public sealed class UbisoftAccounts(IProcesses processes, ICredentialStore crede
         else Processes.Start("uplay://");
     }
 
+    bool HasSignIn => File.Exists(Path.Combine(dataDir, "ConnectSecureStorage.dat")) || File.Exists(Path.Combine(dataDir, "user.dat"));
+
     /// <summary>The last account id the log names. The log is large, so only its end is read.</summary>
     public static string? LastUserInLog(string text) =>
         System.Text.RegularExpressions.Regex.Matches(text, @"User:\s+([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})") is { Count: > 0 } m
@@ -316,7 +336,7 @@ public sealed class UbisoftAccounts(IProcesses processes, ICredentialStore crede
 
     protected override (string Id, string Display)? ReadActive()
     {
-        if (!File.Exists(Path.Combine(dataDir, "ConnectSecureStorage.dat")) && !File.Exists(Path.Combine(dataDir, "user.dat"))) return null;
+        if (!HasSignIn) return null;
         string? id = null;
         try
         {
@@ -328,6 +348,8 @@ public sealed class UbisoftAccounts(IProcesses processes, ICredentialStore crede
         catch (IOException) { }
         return id is null ? null : (id, "Ubisoft account " + id[..4]);
     }
+
+    protected override bool SignedInAsUnknown => HasSignIn && ReadActive() is null;
 
     protected override void SignedInAs(string? id)
     {

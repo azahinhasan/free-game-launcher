@@ -46,6 +46,9 @@ public static class WindowsIntegration
         dynamic shell = Activator.CreateInstance(shellType)!;
         try
         {
+            // A shortcut with this name that is not ours (the launcher's own "Fortnite") must stay: ours gets another name.
+            if (File.Exists(path) && !string.Equals((string)shell.CreateShortcut(path).TargetPath, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+                path = Path.Combine(Path.GetDirectoryName(path)!, $"{name} (Free Game Launcher).lnk");
             dynamic link = shell.CreateShortcut(path);
             link.TargetPath = Environment.ProcessPath;
             link.Arguments = args;

@@ -50,9 +50,13 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
             foreach (var r in await Task.WhenAll(tasks)) if (r is { } x) scans.Add(x);
             WithoutLauncherGames(scans, known.Where(g => g.Installed && g.Source is not (SourceIds.Folder or SourceIds.Manual)).Select(g => g.InstallPath));
 
-            await SyncSteamAccountsAsync();
-            await SyncLauncherAccountsAsync();
+            // A launcher's account file can be half written or unreadable: that must not throw away the finished game scans.
+            var accountWarnings = new List<string>();
+            foreach (var (what, read) in new (string, Func<Task>)[] { ("Steam accounts", SyncSteamAccountsAsync), ("Launcher accounts", SyncLauncherAccountsAsync) })
+                try { await read(); }
+                catch (Exception e) when (e is not OperationCanceledException) { accountWarnings.Add($"{what} could not be read: {e.Message}"); }
             var summary = await db.ApplyScansAsync(scans, DateTime.UtcNow);
+            if (accountWarnings.Count > 0) summary = summary with { Warnings = [.. summary.Warnings, .. accountWarnings] };
             Completed?.Invoke(summary);
             return summary;
         }
@@ -71,7 +75,8 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
 
     static async Task<(string, ScanResult)?> ScanOne(IGameSource source, SourceSettings cfg, CancellationToken ct)
     {
-        var status = await source.DetectAsync(ct);
+        // Off the caller's thread: some sources read every installed-program entry of the registry just to see if they are there.
+        var status = await Task.Run(() => source.DetectAsync(ct), ct);
         // Not detected: say nothing (Enabled null) and change nothing, so a missing launcher never empties the library.
         if (!status.Installed)
         {
@@ -90,14 +95,15 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
     public async Task SyncLauncherAccountsAsync()
     {
         foreach (var l in launcherAccounts?.All ?? [])
-            if (l.IsInstalled) await db.UpsertAccountsAsync(l.Source, l.Saved().Select(a => (a.Id, a.Login, a.Display)));
+            // Saved() decrypts every saved sign-in and reads launcher files: not on the window's thread (this runs each time the window gets the focus).
+            if (l.IsInstalled) await db.UpsertAccountsAsync(l.Source, (await Task.Run(l.Saved)).Select(a => (a.Id, a.Login, a.Display)));
     }
 
     public async Task SyncSteamAccountsAsync()
     {
         var steam = Steam;
         if (!steam.IsInstalled) return;
-        var accounts = SteamAccounts.Read(steam.LoginUsersFile);
+        var accounts = await Task.Run(() => SteamAccounts.Read(steam.LoginUsersFile));
         await db.UpsertAccountsAsync(SourceIds.Steam, accounts.Select(a => (a.SteamId64, a.AccountName, string.IsNullOrEmpty(a.PersonaName) ? a.AccountName : a.PersonaName)));
     }
 }

@@ -51,7 +51,7 @@ public sealed class SteamAccountSwitcher(SteamInstall steam, IProcesses processe
             ?? throw new SwitchException("This Steam account is not saved on this PC.",
                 "In Steam use Change Account (not Sign out), sign in with \"Remember password\" on, then try again.", SwitchProblem.NoSavedLogin);
 
-        if (SteamProcesses().Any(p => p.ExePath is null))
+        if (SteamProcesses().Any(p => p.ExePath is null || p.Protected))
             throw new SwitchException("Steam is running as administrator, so Free Game Launcher cannot control it.",
                 "Exit Steam and start it normally (not as administrator), then try again.");
 

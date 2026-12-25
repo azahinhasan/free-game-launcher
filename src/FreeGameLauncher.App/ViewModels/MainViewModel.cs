@@ -600,6 +600,21 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Reads every launcher's accounts again (when you come back to the app); refreshes the app only when they changed.</summary>
     public async Task RefreshLauncherAccountsAsync()
     {
+        // The window can get the focus again while the last read is still running: one at a time.
+        if (refreshingAccounts) return;
+        refreshingAccounts = true;
+        try { await ReadLauncherAccountsAsync(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            Serilog.Log.Warning(e, "Could not read the launchers' accounts");
+        }
+        finally { refreshingAccounts = false; }
+    }
+
+    bool refreshingAccounts;
+
+    async Task ReadLauncherAccountsAsync()
+    {
         string State(IEnumerable<Account> all, IEnumerable<string?> active) => string.Join(",", all.Select(a => a.SourceAccountId)) + "|" + string.Join(",", active);
         var before = State(SteamAccounts.Concat(LauncherAccounts), activeIn.Values.Append(ActiveSteamAccount.ToString()));
         await sync.SyncSteamAccountsAsync();

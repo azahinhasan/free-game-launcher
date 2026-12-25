@@ -248,6 +248,20 @@ public class UbisoftAndRiotAccountsTests : IDisposable
         Assert.Equal(2, ubi.Saved().Count);
     }
 
+    [Fact]
+    public async Task UbisoftSignedInAsSomeoneUnknown_IsNotThrownAway()
+    {
+        var data = dir.Combine("Ubisoft Game Launcher");
+        dir.Write("Ubisoft Game Launcher/ConnectSecureStorage.dat", "secret-of-someone");
+        dir.Write("upc/logs/launcher_log.txt", "nothing about a user\n"); // the log does not say who is signed in
+        var ubi = new UbisoftAccounts(procs, creds, data, dir.Combine("upc"), dir.Combine("saved"));
+
+        await Assert.ThrowsAsync<SwitchException>(() => ubi.SwitchAsync(UserA, openLauncher: false));
+        await Assert.ThrowsAsync<SwitchException>(() => ubi.AddAccountAsync());
+
+        Assert.Equal("secret-of-someone", File.ReadAllText(Path.Combine(data, "ConnectSecureStorage.dat")));
+    }
+
     static string Jwt(string sub, string name, string tag)
     {
         static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');

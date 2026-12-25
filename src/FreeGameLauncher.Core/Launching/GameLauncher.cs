@@ -162,7 +162,7 @@ public sealed class GameLauncher(
         }
 
         Report(new(game, LaunchState.Starting, $"Starting {game.Title}..."));
-        var before = processes.List().Select(p => p.Id).ToHashSet();
+        var before = (await ListAsync()).Select(p => p.Id).ToHashSet();
         var startedAt = DateTime.UtcNow;
         var coldBattleNet = game.Source == SourceIds.BattleNet && processes.List("Battle.net").Count == 0;
         Start(game);
@@ -172,6 +172,16 @@ public sealed class GameLauncher(
 
         if (returnTo is not null && final.State == LaunchState.Finished && returnTo != playAccount)
         {
+            // Not tracked (tracking is off, or the game was not seen): "finished" only means "started". Switching back now
+            // would close Steam under the game, so wait until Steam itself says the game ran and ended.
+            if (!s.TrackPlaytime || final.Problem == LaunchProblem.NotTracked)
+            {
+                var steam = steamFactory();
+                if (!s.TrackPlaytime)
+                    for (var until = DateTime.UtcNow + t.DetectTimeout; steam.RunningAppId == 0 && DateTime.UtcNow < until;) await Task.Delay(t.Poll, ct);
+                if (steam.RunningAppId != 0) Report(new(game, LaunchState.Running, $"{game.Title} is running."));
+                while (steam.RunningAppId != 0) await Task.Delay(t.Poll, ct);
+            }
             await Task.Delay(t.ReturnDelay, ct); // let Steam finish saving to the cloud
             Report(new(game, LaunchState.SwitchingAccount, "Returning Steam to the previous account..."));
             try { await new SteamAccountSwitcher(steamFactory(), processes, backupDir).SwitchAsync(returnTo, SwitchOptionsFrom(s), null, ct); }
@@ -223,7 +233,7 @@ public sealed class GameLauncher(
     {
         var folders = (await db.GetGamesAsync()).Where(g => g.Source == source && g.Installed && g.InstallPath is { Length: > 3 })
             .Select(g => (g.Title, Folder: Path.TrimEndingDirectorySeparator(g.InstallPath!) + Path.DirectorySeparatorChar)).ToList();
-        foreach (var p in processes.List())
+        foreach (var p in await ListAsync())
             if (p.ExePath is { } exe && folders.FirstOrDefault(f => exe.StartsWith(f.Folder, StringComparison.OrdinalIgnoreCase)) is { Title: { } title })
                 return title;
         return null;
@@ -287,10 +297,13 @@ public sealed class GameLauncher(
         for (var i = 0; i < t.BattleNetRetries; i++)
         {
             await Task.Delay(t.BattleNetRetry, ct);
-            if (processes.List().Any(p => Matches(game, p, folder))) return;
+            if ((await ListAsync()).Any(p => Matches(game, p, folder))) return;
             processes.Start(exe, BattleNetSource.LaunchArgs(game.SourceId));
         }
     }
+
+    /// <summary>Every process, read off the caller's thread: while a game runs this is asked every few seconds, and the caller is the window.</summary>
+    Task<IReadOnlyList<ProcessInfo>> ListAsync() => Task.Run(() => processes.List());
 
     static string? GameFolder(Game game)
     {
@@ -315,7 +328,7 @@ public sealed class GameLauncher(
         List<ProcessInfo> found = [];
         while (DateTime.UtcNow < detectUntil)
         {
-            found = processes.List().Where(p => !before.Contains(p.Id) && Matches(game, p, folder)).ToList();
+            found = (await ListAsync()).Where(p => !before.Contains(p.Id) && Matches(game, p, folder)).ToList();
             if (found.Count > 0) break;
             await Task.Delay(t.Poll, ct);
         }
@@ -330,7 +343,7 @@ public sealed class GameLauncher(
             while (DateTime.UtcNow - lastSeen < t.GoneFor)
             {
                 await Task.Delay(t.Poll, ct);
-                if (processes.List().Any(p => Matches(game, p, folder))) lastSeen = DateTime.UtcNow;
+                if ((await ListAsync()).Any(p => Matches(game, p, folder))) lastSeen = DateTime.UtcNow;
             }
         }
         catch (OperationCanceledException)

@@ -1,8 +1,14 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace FreeGameLauncher.Core.Platform;
 
-public sealed record ProcessInfo(int Id, string Name, string? ExePath, DateTime? StartTimeUtc);
+public sealed record ProcessInfo(int Id, string Name, string? ExePath, DateTime? StartTimeUtc)
+{
+    /// <summary>Runs as administrator or as another user: this app can see it but not close it.</summary>
+    public bool Protected { get; init; }
+}
 
 /// <summary>Process listing and starting, behind an interface so tests can fake it.</summary>
 public interface IProcesses
@@ -10,11 +16,18 @@ public interface IProcesses
     IReadOnlyList<ProcessInfo> List(string? name = null);
     /// <summary>Starts a URI or exe through the shell (allows the UAC prompt and protocol links).</summary>
     void Start(string target, string? arguments = null, string? workingDir = null, bool runAsAdmin = false);
+    /// <summary>Asks the program to close, as its window's close button does. It may refuse, or only hide in the tray.</summary>
+    void CloseWindow(int id);
     void Kill(int id);
 }
 
 public sealed class WindowsProcesses : IProcesses
 {
+    const int Terminate = 0x0001, QueryLimited = 0x1000;
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
     public IReadOnlyList<ProcessInfo> List(string? name = null)
     {
         var list = new List<ProcessInfo>();
@@ -22,13 +35,30 @@ public sealed class WindowsProcesses : IProcesses
         {
             using (p)
             {
-                string? path = null; DateTime? start = null;
-                // Access denied for elevated/system processes; they are not ours to track anyway.
-                try { path = p.MainModule?.FileName; start = p.StartTime.ToUniversalTime(); } catch { }
-                list.Add(new ProcessInfo(p.Id, p.ProcessName, path, start));
+                var (path, isProtected) = PathOf(p.Id);
+                list.Add(new ProcessInfo(p.Id, p.ProcessName, path, null) { Protected = isProtected });
             }
         }
         return list;
+    }
+
+    /// <summary>
+    /// The exe's path. Process.MainModule fails for a game run as administrator or guarded by anti-cheat, so such a game
+    /// was never seen running; this lighter question is allowed for them, and costs far less for every other process.
+    /// </summary>
+    static (string? Path, bool Protected) PathOf(int pid)
+    {
+        var handle = OpenProcess(Terminate | QueryLimited, false, pid);
+        var isProtected = handle == IntPtr.Zero;
+        if (isProtected) handle = OpenProcess(QueryLimited, false, pid);
+        if (handle == IntPtr.Zero) return (null, true); // a system process, or it has just ended
+        try
+        {
+            var name = new StringBuilder(1024);
+            var size = name.Capacity;
+            return (QueryFullProcessImageName(handle, 0, name, ref size) ? name.ToString(0, size) : null, isProtected);
+        }
+        finally { CloseHandle(handle); }
     }
 
     public void Start(string target, string? arguments = null, string? workingDir = null, bool runAsAdmin = false)
@@ -38,6 +68,12 @@ public sealed class WindowsProcesses : IProcesses
         if (!string.IsNullOrWhiteSpace(workingDir)) psi.WorkingDirectory = workingDir;
         if (runAsAdmin) psi.Verb = "runas";
         Process.Start(psi)?.Dispose();
+    }
+
+    public void CloseWindow(int id)
+    {
+        try { using var p = Process.GetProcessById(id); p.CloseMainWindow(); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { /* already gone, or it has no window */ }
     }
 
     public void Kill(int id)

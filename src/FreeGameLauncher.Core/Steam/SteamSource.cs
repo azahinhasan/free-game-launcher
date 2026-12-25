@@ -58,10 +58,13 @@ public sealed class SteamSource(SteamInstall steam) : IGameSource
                     var appId = m.Str("appid");
                     var name = m.Str("name");
                     if (appId is null || name is null) { warnings.Add($"Skipped {Path.GetFileName(file)}: missing appid or name"); continue; }
-                    if ((m.Long("StateFlags") & FullyInstalled) == 0) continue;
+                    var installDir = m.Str("installdir");
+                    // While Steam updates a game its "fully installed" flag is off. A game that was installed before
+                    // (LastUpdated is set) and whose folder is there is still installed; a first download is not yet.
+                    var updating = m.Long("LastUpdated") > 0 && installDir is not null && Directory.Exists(Path.Combine(apps, "common", installDir));
+                    if ((m.Long("StateFlags") & FullyInstalled) == 0 && !updating) continue;
                     if (ToolAppIds.Contains(appId) || ToolNames.Any(t => name.StartsWith(t, StringComparison.OrdinalIgnoreCase))) continue;
 
-                    var installDir = m.Str("installdir");
                     var (playtime, lastPlayed) = SteamAccounts.Totals(appId, stats);
                     games.Add(new ScannedGame(
                         SourceIds.Steam, appId, name,

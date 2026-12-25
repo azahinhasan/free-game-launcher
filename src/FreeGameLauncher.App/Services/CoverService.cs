@@ -39,7 +39,8 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
     {
         try
         {
-            var path = await FindAsync(g, kind);
+            // FindAsync looks on the disk and in the registry before it first waits: keep that off the window's thread.
+            var path = await Task.Run(() => FindAsync(g, kind));
             return path is null ? null : await Task.Run(() => Decode(path, decodeWidth));
         }
         catch (Exception e)
