@@ -137,7 +137,18 @@ public class DealsTests
     [InlineData("file:///C:/Windows/notepad.exe", false)]
     [InlineData("javascript:alert(1)", false)]
     [InlineData("", false)]
+    [InlineData("https://cdn2.unrealengine.com/en-holiday-sale-1920x1080.jpg", true)] // Epic's picture server: its sale art is only there
+    [InlineData("https://forums.unrealengine.com/x.jpg", false)]                      // not the rest of that site
     public void OnlySafeLinks(string link, bool ok) => Assert.Equal(ok, DealLinks.Safe(link) is not null);
+
+    /// <summary>A picture on a server the app does not allow is dropped silently, and the sale shows without its banner.</summary>
+    [Fact]
+    public void NoPictureInTheBuiltInSaleListIsDropped()
+    {
+        using var stream = typeof(SaleCalendarSource).Assembly.GetManifestResourceStream("sales.json")!;
+        var listed = System.Text.RegularExpressions.Regex.Matches(new StreamReader(stream).ReadToEnd(), "\"image\"\\s*:\\s*\"").Count;
+        Assert.Equal(listed, SaleCalendarSource.BuiltIn().Sales.Count(s => s.Image is not null));
+    }
 
     [Theory]
     [InlineData("https://store.steampowered.com/app/1174180/", "steam://openurl/https://store.steampowered.com/app/1174180/")]
@@ -222,14 +233,16 @@ public class DealsTests
     public void BuiltInCalendarReads()
     {
         var c = SaleCalendarSource.BuiltIn();
-        Assert.Equal(new DateOnly(2026, 12, 22), c.Updated);
+        Assert.Equal(new DateOnly(2026, 12, 25), c.Updated);
         Assert.Equal(9, c.Sales.Count);
         var winter = c.Sales.Single(s => s.Id == "steam-winter-2026");
         Assert.Equal(("confirmed", "sale"), (winter.Status, winter.Kind));
         Assert.Equal("shared.fastly.steamstatic.com", winter.Image?.Host); // the sale's own artwork for the banner
         Assert.Equal("event", c.Sales.Single(s => s.Id == "steam-next-fest-2027-02").Kind);
-        Assert.False(c.IsOld(Day));
-        Assert.True(c.IsOld(Day.AddDays(31)));
+        Assert.Equal("cdn2.unrealengine.com", c.Sales.Single(s => s.Id == "epic-holiday-2026").Image?.Host); // Epic keeps its sale art there
+        var checkedOn = new DateTimeOffset(c.Updated.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        Assert.False(c.IsOld(checkedOn));
+        Assert.True(c.IsOld(checkedOn.AddDays(31)));
     }
 
     [Fact]
