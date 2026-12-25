@@ -29,7 +29,7 @@
 2. Run it. It installs for your Windows user without admin rights and adds a Start menu entry.
 3. Start Free Game Launcher. It finds your launchers and games on the first start.
 
-There is also a portable **FreeGameLauncher-&lt;version&gt;.exe** that runs without installing. Neither needs .NET or anything else installed.
+There is also a portable **FreeGameLauncher-Portable-&lt;version&gt;.exe** that runs without installing. Neither needs .NET or anything else installed.
 
 > **Windows protected your PC?** The app is not code signed yet, so Windows SmartScreen may warn the first time. Choose **More info**, then **Run anyway**. On PCs with Smart App Control turned on, Windows blocks unsigned apps completely until the app is signed.
 
@@ -165,8 +165,8 @@ If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .
 Output, in the `installable` folder at the root of the repo (not committed to git):
 
 ```text
-installable\FreeGameLauncher-Setup-1.0.1.exe   installer: Start menu entry, optional desktop icon, uninstaller
-installable\FreeGameLauncher-1.0.1.exe         portable app: copy it anywhere and double-click it
+installable\FreeGameLauncher-Setup-1.1.0.exe   installer: Start menu entry, optional desktop icon, uninstaller
+installable\FreeGameLauncher-Portable-1.1.0.exe         portable app: copy it anywhere and double-click it
 installable\OFL.txt                            licence of the Space Grotesk font, keep it next to the portable exe
 ```
 
@@ -191,7 +191,7 @@ The script signs, with SHA-256 and a timestamp, every file of ours that is not a
 
 1. Change `<Version>` in [Directory.Build.props](Directory.Build.props) and add the changes to [RELEASE_NOTES.md](RELEASE_NOTES.md).
 2. Run `.\publish.ps1` (with a certificate, if you have one).
-3. On GitHub, draft a new release with the tag `v<version>` (for example `v1.0.0`), paste the release notes, and attach `installable\FreeGameLauncher-Setup-<version>.exe` and `installable\FreeGameLauncher-<version>.exe`.
+3. On GitHub, draft a new release with the tag `v<version>` (for example `v1.0.0`), paste the release notes, and attach `installable\FreeGameLauncher-Setup-<version>.exe` and `installable\FreeGameLauncher-Portable-<version>.exe`.
 4. Publish it. The version badge and the Download button at the top of this page point to the newest release by themselves.
 
 Installed copies find the release under Settings, Advanced, Check for updates. They read the newest release from GitHub, so keep the tag as `v<version>` and the setup file name as `FreeGameLauncher-Setup-<version>.exe`, and do not mark the release as a pre-release (pre-releases are not offered).

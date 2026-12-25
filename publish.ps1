@@ -1,6 +1,6 @@
 # Builds the app for release. Output, in the installable folder:
 #   FreeGameLauncher-Setup-<version>.exe   installer (needs Inno Setup 6; skipped with a note when missing)
-#   FreeGameLauncher-<version>.exe         portable single exe
+#   FreeGameLauncher-Portable-<version>.exe   portable single exe
 # The version comes from <Version> in Directory.Build.props.
 #
 # The installer installs the normal folder build, so nothing is unpacked into a temp folder at start
@@ -71,7 +71,7 @@ if (Test-Path $publish) { Remove-Item $publish -Recurse -Force }
 dotnet publish src\FreeGameLauncher.App -c Release -r win-x64 --self-contained `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish (single file) failed ($LASTEXITCODE)" }
-$exe = "installable\FreeGameLauncher-$version.exe"
+$exe = "installable\FreeGameLauncher-Portable-$version.exe"
 Copy-Item "$publish\FreeGameLauncher.exe" $exe -Force
 Set-FileSignature @($exe)
 Write-Host "Portable: $exe ($([math]::Round((Get-Item $exe).Length / 1MB)) MB)"
