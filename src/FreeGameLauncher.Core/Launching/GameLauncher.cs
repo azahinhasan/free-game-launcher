@@ -340,10 +340,14 @@ public sealed class GameLauncher(
         var lastSeen = DateTime.UtcNow;
         try
         {
+            // Watch only the game's own processes. Every process is listed again only when those have ended:
+            // the game may have restarted itself, or handed over to another exe in its folder.
+            IReadOnlyList<ProcessInfo> watched = found;
             while (DateTime.UtcNow - lastSeen < t.GoneFor)
             {
                 await Task.Delay(t.Poll, ct);
-                if ((await ListAsync()).Any(p => Matches(game, p, folder))) lastSeen = DateTime.UtcNow;
+                if (!watched.Any(processes.IsRunning)) watched = (await ListAsync()).Where(p => Matches(game, p, folder)).ToList();
+                if (watched.Count > 0) lastSeen = DateTime.UtcNow;
             }
         }
         catch (OperationCanceledException)

@@ -107,8 +107,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             Pick("onGameStart", "When a game starts", C((GameStartAction.StayOpen, "Stay open"), (GameStartAction.Minimise, "Minimise"), (GameStartAction.Tray, "Hide in the tray")),
                 s => s.OnGameStart, (s, v) => s.OnGameStart = (GameStartAction)v!),
             Toggle("restoreAfterGame", "Show the app again when the game ends", s => s.RestoreAfterGame, (s, v) => s.RestoreAfterGame = v),
-            new ChoiceRow("globalShortcut", "Keyboard shortcut to open the app", ShortcutOptions, () => S.GlobalShortcut, v => _ = SetShortcutAsync(v as string),
-                "Works from anywhere in Windows"),
+            new ChoiceRow("globalShortcut", "Keyboard shortcut for quick launch", ShortcutOptions, () => S.GlobalShortcut, v => _ = SetShortcutAsync(v as string),
+                "From anywhere in Windows: a small search box opens. Type a game and press Enter"),
         ]),
         new("library", "Library and sync",
         [
@@ -121,6 +121,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             folders,
             duplicates,
             removed,
+            new ButtonRow("freeSpace", "Free up disk space", $"Big installed games you have not played for {LibraryCleanup.UnplayedMonths} months, with Uninstall",
+                new("Show\u2026", Run: () => _ = FreeSpaceAsync())),
+            new ButtonRow("forgetNotInstalled", "Forget games that are not installed", "Takes them out of the library with their playtime and changes. A backup is made first",
+                new("Forget\u2026", Kind: ButtonKind.Danger, Run: () => _ = ForgetNotInstalledAsync())),
             new ButtonRow("clearLibrary", "Clear and scan again", "Takes out every game found by a launcher or game folder, then finds them all again. Games you added yourself stay",
                 new("Clear and scan…", Kind: ButtonKind.Danger, Run: () => _ = ClearAndScanAsync())),
         ]),
@@ -334,6 +338,47 @@ public sealed partial class SettingsViewModel : ObservableObject
         await ReloadListsAsync();
     }
 
+    /// <summary>The biggest games not played for months, each with Uninstall (the game's own launcher removes the files).</summary>
+    async Task FreeSpaceAsync()
+    {
+        var games = LibraryCleanup.BigAndUnplayed(shell.Listed.Select(t => t.Game), DateTime.UtcNow);
+        if (games.Count == 0)
+        {
+            await shell.InfoAsync("Nothing to free up", $"No installed game of a known size has gone unplayed for {LibraryCleanup.UnplayedMonths} months.");
+            return;
+        }
+        var pick = await shell.AskAsync(new DialogViewModel
+        {
+            Title = "Free up disk space",
+            Text = $"Installed games not played for {LibraryCleanup.UnplayedMonths} months or more, biggest first. Together they take {LibraryCleanup.Size(games.Sum(g => g.SizeBytes ?? 0))}.",
+            Choices = games.Select(g => new DialogChoice(g.Title,
+                $"{LibraryCleanup.Size(g.SizeBytes ?? 0)} \u00B7 {SourceIds.DisplayName(g.Source)} \u00B7 {(g.LastPlayed is { } t ? "last played " + GameTileViewModel.Ago(t) : "never played")}",
+                new DialogButton("Uninstall\u2026", g.Id))).ToList(),
+            Buttons = [new("Close")],
+        });
+        if (pick is long id && shell.Tile(id) is { } tile) await shell.UninstallAsync(tile.Game);
+    }
+
+    async Task ForgetNotInstalledAsync()
+    {
+        var n = (await shell.Db.GetGamesAsync()).Count(g => !g.Installed && !g.IsManual && !g.Removed);
+        if (n == 0) { await shell.InfoAsync("Nothing to forget", "Every game a launcher or folder found is installed."); return; }
+        if (!await shell.ConfirmAsync($"Forget {n} {(n == 1 ? "game that is" : "games that are")} not installed?",
+                "They leave the library with their playtime, tags and changes. Installed again, they come back as new games.\n\n" +
+                "A backup is made first, so Restore in Data and privacy can undo this.", "Forget", kind: ButtonKind.Danger)) return;
+        try { await Task.Run(() => LibraryTransfer.BackupNow(shell.Db, AppPaths.Backups, AppSettings.BackupsToKeep)); }
+        catch (Exception e)
+        {
+            Serilog.Log.Warning(e, "Backup before forgetting failed");
+            shell.Toast.Show("The backup could not be made, so nothing was forgotten.");
+            return;
+        }
+        var gone = await shell.Db.ForgetNotInstalledAsync();
+        await shell.RefreshAsync();
+        shell.Toast.Show($"{gone} {(gone == 1 ? "game" : "games")} forgotten");
+        await ReloadListsAsync();
+    }
+
     async Task RestoreGameAsync(RemovedGame r)
     {
         await shell.Db.RestoreAsync(r.GameId);
@@ -460,13 +505,31 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     async Task RestoreAsync()
     {
-        var d = new OpenFileDialog { InitialDirectory = AppPaths.Backups, Filter = "Library backups (library-*.db)|library-*.db" };
-        if (d.ShowDialog(Application.Current.MainWindow) != true) return;
-        if (!await shell.ConfirmAsync("Restore this backup?", $"The library is replaced with {Path.GetFileName(d.FileName)}. The current library is backed up first.", "Restore")) return;
+        // The backups the app made, newest first, with their date and how many games they hold. Unreadable ones are left out.
+        var backups = await Task.Run(() => LibraryTransfer.ListBackups(AppPaths.Backups).Take(8)
+            .Select(f => (File: f, Games: LibraryDb.GamesIn(f), At: File.GetLastWriteTime(f))).Where(b => b.Games is not null).ToList());
+        const string other = "file";
+        var pick = backups.Count == 0 ? other : await shell.AskAsync(new DialogViewModel
+        {
+            Title = "Restore a backup",
+            Text = "The library is replaced with the backup you choose. The current library is backed up first.",
+            Choices = backups.Select(b => new DialogChoice(b.At.ToString("d MMM yyyy, HH:mm"), $"{b.Games} {(b.Games == 1 ? "game" : "games")} \u00B7 {GameTileViewModel.Ago(b.At.ToUniversalTime())}",
+                new DialogButton("Restore", b.File))).ToList(),
+            Buttons = [new("Choose a file\u2026", other), new("Cancel")],
+        }) as string;
+        if (pick is null) return;
+        var chosen = pick;
+        if (pick == other)
+        {
+            var d = new OpenFileDialog { InitialDirectory = AppPaths.Backups, Filter = "Library backups (library-*.db)|library-*.db" };
+            if (d.ShowDialog(Application.Current.MainWindow) != true) return;
+            chosen = d.FileName;
+        }
+        if (!await shell.ConfirmAsync("Restore this backup?", $"The library is replaced with {Path.GetFileName(chosen)}. The current library is backed up first.", "Restore")) return;
         try
         {
             await Task.Run(() => LibraryTransfer.BackupNow(shell.Db, AppPaths.Backups, AppSettings.BackupsToKeep + 1));
-            shell.Db.RestoreFrom(d.FileName);
+            shell.Db.RestoreFrom(chosen);
             await shell.RefreshAsync();
             shell.Toast.Show("Library restored");
         }

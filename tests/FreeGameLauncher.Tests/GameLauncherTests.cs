@@ -185,6 +185,21 @@ public class GameLauncherTests : IDisposable
     }
 
     [Fact]
+    public async Task WhileAGameRuns_OnlyItsOwnProcessIsWatched()
+    {
+        StartFakeSteam();
+        var g = await AddSteamGame("10", SteamFixture.IdA);
+        GameRunsBriefly(g, ms: 300); // about 60 looks at 5 ms each
+
+        var r = await launcher.LaunchAsync(g);
+
+        Assert.Equal(LaunchState.Finished, r.State);
+        Assert.Single(await db.GetSessionsAsync(g.Id));
+        // Every process is listed to find the game and again once it has ended, not on every look.
+        Assert.InRange(procs.FullLists, 1, 20);
+    }
+
+    [Fact]
     public async Task ReturnToPreviousAccount_SwitchesBackAfterPlaying()
     {
         settings.ReturnToAccount = AppSettings.ReturnToPrevious;

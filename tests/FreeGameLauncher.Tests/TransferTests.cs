@@ -78,6 +78,58 @@ public class TransferTests : IDisposable
     }
 
     [Fact]
+    public void BigAndUnplayed_ListsOldBigInstalledGames_BiggestFirst()
+    {
+        var now = new DateTime(2026, 12, 26, 0, 0, 0, DateTimeKind.Utc);
+        static Game G(string title, long? size, DateTime? lastPlayed, DateTime firstSeen, bool installed = true) =>
+            new() { ScannedTitle = title, SizeBytes = size, LastPlayed = lastPlayed, FirstSeen = firstSeen, Installed = installed };
+        var old = now.AddMonths(-7);
+        var list = LibraryCleanup.BigAndUnplayed(
+        [
+            G("Small old", 5_000_000_000, old, old),
+            G("Big old", 90_000_000_000, old, old),
+            G("Never played, here for a year", 40_000_000_000, null, now.AddYears(-1)),
+            G("Never played, installed last week", 99_000_000_000, null, now.AddDays(-7)),
+            G("Played yesterday", 99_000_000_000, now.AddDays(-1), old),
+            G("Size not known", null, old, old),
+            G("Not installed", 99_000_000_000, old, old, installed: false),
+        ], now);
+
+        Assert.Equal(["Big old", "Never played, here for a year", "Small old"], list.Select(g => g.Title));
+        Assert.Equal(("83.8 GB", "640 MB"), (LibraryCleanup.Size(90_000_000_000), LibraryCleanup.Size(671_088_640)));
+    }
+
+    [Fact]
+    public async Task ForgetNotInstalled_KeepsInstalledManualAndRemovedGames()
+    {
+        var db = LibraryDb.Open(dir.Combine("lib.db"));
+        ScannedGame S(string id) => new(SourceIds.Steam, id, "Game " + id, null, null, $"steam://rungameid/{id}", 1);
+        await db.ApplyScansAsync([(SourceIds.Steam, new ScanResult([S("1"), S("2"), S("3")], [], true))], DateTime.UtcNow);
+        var manual = await db.AddManualGameAsync("Manual", dir.Combine("gone.exe")); // its file is missing: "not installed" too
+        var removed = (await db.GetGamesAsync()).Single(g => g.SourceId == "3").Id;
+        await db.RemoveAsync([removed]);
+        // Games 2 and 3 were uninstalled.
+        await db.ApplyScansAsync([(SourceIds.Steam, new ScanResult([S("1")], [], true))], DateTime.UtcNow);
+
+        Assert.Equal(1, await db.ForgetNotInstalledAsync());
+
+        Assert.Equal(["1", "3"], (await db.GetGamesAsync()).Where(g => g.Source == SourceIds.Steam).Select(g => g.SourceId).Order());
+        Assert.Contains(await db.GetGamesAsync(), g => g.Id == manual);
+        Assert.Single(await db.GetRemovedAsync()); // still there to restore
+    }
+
+    [Fact]
+    public async Task GamesIn_CountsABackup_AndSaysNothingForABadFile()
+    {
+        var db = LibraryDb.Open(dir.Combine("lib.db"));
+        await db.AddManualGameAsync("One", dir.Write("x.exe", ""));
+        var backup = LibraryTransfer.BackupNow(db, dir.Combine("backups"), 2);
+
+        Assert.Equal(1, LibraryDb.GamesIn(backup));
+        Assert.Null(LibraryDb.GamesIn(dir.Write("library-bad.db", "this is not a database")));
+    }
+
+    [Fact]
     public async Task ClosingTheApp_KeepsThePlaytimeOfARunningGame()
     {
         var db = LibraryDb.Open(dir.Combine("lib.db"));

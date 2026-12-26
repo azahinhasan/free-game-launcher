@@ -30,7 +30,8 @@ public sealed class Carousel : ItemsControl
     {
         Focusable = true;
         ClipToBounds = true;
-        timer.Tick += (_, _) => { if (!IsMouseOver && !IsKeyboardFocusWithin && Moves) Go(index + 1); };
+        // Not while minimised either: nobody sees it move. (Hidden in the tray, the timer is already stopped below.)
+        timer.Tick += (_, _) => { if (!IsMouseOver && !IsKeyboardFocusWithin && Moves && Window.GetWindow(this)?.WindowState != WindowState.Minimized) Go(index + 1); };
         IsVisibleChanged += (_, _) => { if (IsVisible) timer.Start(); else timer.Stop(); };
         Unloaded += (_, _) => timer.Stop();
         SizeChanged += (_, _) => Go(index, animate: false);

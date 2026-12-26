@@ -220,7 +220,9 @@ public sealed partial class DealsViewModel : ObservableObject
     void Tick()
     {
         if (!Enabled) return;
-        Rebuild(); // time texts, and offers that ended go away
+        // Time texts, and offers that ended go away. Not while the window is in the tray or minimised: nobody sees the
+        // lists, so they are built when it comes back (ShowAgain). Notices and the fetching below still run.
+        if (WindowIsSeen) Rebuild();
         Notices();
         var now = DateTimeOffset.UtcNow;
         if (!BackgroundDue(now)) { backgroundAt = null; return; }
@@ -228,6 +230,11 @@ public sealed partial class DealsViewModel : ObservableObject
         backgroundAt ??= now.AddSeconds(Random.Shared.Next(600));
         if (now >= backgroundAt && !AppBusy && !busy) { backgroundAt = null; _ = RefreshAsync(force: false, withDiscounts: false); }
     }
+
+    static bool WindowIsSeen => System.Windows.Application.Current?.MainWindow is { IsVisible: true, WindowState: not System.Windows.WindowState.Minimized };
+
+    /// <summary>The window is back from the tray or the taskbar: bring the lists up to date at once.</summary>
+    public void ShowAgain() { if (Enabled) Rebuild(); }
 
     bool BackgroundDue(DateTimeOffset now) =>
         DealsService.IsDue(saved, EpicFreeGamesSource.Id, DealsService.FreeGamesEvery, now)

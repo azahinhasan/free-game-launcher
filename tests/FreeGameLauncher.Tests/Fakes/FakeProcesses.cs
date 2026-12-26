@@ -20,6 +20,7 @@ public sealed class FakeProcesses : IProcesses
 
     public IReadOnlyList<ProcessInfo> List(string? name = null)
     {
+        if (name is null) FullLists++;
         lock (Running) return Running.Where(p => name is null || p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
@@ -33,4 +34,9 @@ public sealed class FakeProcesses : IProcesses
     public void CloseWindow(int id) => Kill(id);
 
     public void Kill(int id) { lock (Running) Running.RemoveAll(p => p.Id == id); }
+
+    public bool IsRunning(ProcessInfo p) { lock (Running) return Running.Any(r => r.Id == p.Id); }
+
+    /// <summary>How often every process was listed: watching a running game must not do that each time.</summary>
+    public int FullLists { get; private set; }
 }

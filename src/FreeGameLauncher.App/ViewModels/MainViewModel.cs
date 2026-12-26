@@ -969,7 +969,7 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception e) { Serilog.Log.Warning(e, "Shortcut failed"); Toast.Show("The desktop shortcut could not be made."); }
     }
 
-    async Task UninstallAsync(Game g)
+    public async Task UninstallAsync(Game g)
     {
         var launcherName = SourceIds.DisplayName(g.Source);
         if (!await ConfirmAsync($"Uninstall {g.Title}?", $"{launcherName} deletes the game files. Your playtime and changes here are kept.", "Uninstall", kind: ButtonKind.Danger)) return;

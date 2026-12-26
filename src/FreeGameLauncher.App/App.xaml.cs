@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using FreeGameLauncher.App.Services;
@@ -90,11 +90,17 @@ public partial class App : Application
         window.Activated += (_, _) => _ = Vm.RefreshLauncherAccountsAsync();
         window.SourceInitialized += (_, _) =>
         {
-            hotkey = new HotkeyService(ShowWindow);
+            hotkey = new HotkeyService(ShowQuickLaunch);
             hotkey.Attach(new System.Windows.Interop.WindowInteropHelper(window).Handle);
             ApplyHotkey();
         };
         tray = new TrayIcon(ShowWindow, TrayItems, () => _ = Vm.SyncNowAsync(), ExitApp);
+        // A question while the window is in the tray or minimised (a game started from quick launch, the tray or a desktop
+        // shortcut asks which account to use) would wait unseen: show the window.
+        Vm.PropertyChanged += (_, a) =>
+        {
+            if (a.PropertyName == nameof(MainViewModel.HasOverlay) && Vm.HasOverlay && (!window.IsVisible || window.WindowState == WindowState.Minimized)) ShowWindow();
+        };
         Vm.Deals.Notify += text => tray?.Notify(text, () => { ShowWindow(); Vm.Navigate(Tab.Deals); });
         watcher = new InstallWatcher(source => Dispatcher.InvokeAsync(() => Vm.SyncAsync(source)));
         Services.GetRequiredService<GameLauncher>().StatusChanged += OnLaunchStatus;
@@ -260,11 +266,22 @@ public partial class App : Application
         window.Show();
         if (window.WindowState == WindowState.Minimized) window.WindowState = restoreTo;
         window.Activate();
+        Vm.Deals.ShowAgain(); // its lists are not kept up to date while nobody can see them
+    }
+
+    QuickLaunchWindow? quick;
+
+    /// <summary>The global shortcut: a small search box over whatever is on screen. Enter plays the game.</summary>
+    void ShowQuickLaunch()
+    {
+        // First-run setup is still open: there is nothing to launch yet.
+        if (window is null || Vm.Page is SetupViewModel) { ShowWindow(); return; }
+        (quick ??= new QuickLaunchWindow(Vm, ShowWindow)).Open();
     }
 
     void Window_StateChanged(object? sender, EventArgs e)
     {
-        if (window!.WindowState != WindowState.Minimized) { restoreTo = window.WindowState; return; }
+        if (window!.WindowState != WindowState.Minimized) { restoreTo = window.WindowState; Vm.Deals.ShowAgain(); return; }
         // A game minimising the window on purpose keeps it on the taskbar.
         if (Settings.Current.MinimiseToTray && hiddenForGame is null) HideToTray();
     }

@@ -447,6 +447,28 @@ public sealed class LibraryDb
     public Task ClearPlaytimeAsync() => Task.Run(() => Exec("DELETE FROM sessions"));
 
     /// <summary>
+    /// Forgets the games a launcher or folder found that are no longer installed, with their edits, tags and playtime
+    /// (they come back as new games if installed again). Games added by hand stay: their file may only have moved.
+    /// Games on the removed list stay too, or they could not be restored from it. Returns how many went.
+    /// </summary>
+    public Task<int> ForgetNotInstalledAsync() => Task.Run(() => Exec("""
+        DELETE FROM games WHERE installed = 0 AND source <> $m
+          AND NOT EXISTS (SELECT 1 FROM exclusions e WHERE e.source = games.source AND e.source_id = games.source_id)
+        """, ("$m", SourceIds.Manual)));
+
+    /// <summary>How many games a backup file holds, or null when it cannot be read as a library.</summary>
+    public static int? GamesIn(string backupFile)
+    {
+        try
+        {
+            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupFile, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            c.Open();
+            return Convert.ToInt32(Scalar(c, null, "SELECT COUNT(*) FROM games"));
+        }
+        catch (SqliteException) { return null; }
+    }
+
+    /// <summary>
     /// "Clear and scan again": forgets every game a launcher or game folder found (with its edits, tags and sessions) and the
     /// removed list, so the next sync starts fresh. Games added by hand cannot be found again, so they stay.
     /// </summary>

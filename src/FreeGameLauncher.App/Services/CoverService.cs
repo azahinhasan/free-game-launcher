@@ -41,7 +41,7 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         {
             // FindAsync looks on the disk and in the registry before it first waits: keep that off the window's thread.
             var path = await Task.Run(() => FindAsync(g, kind));
-            return path is null ? null : await Task.Run(() => Decode(path, decodeWidth));
+            return path is null ? null : await Task.Run(() => kind == Kind.Cover ? DecodeSmall(path, decodeWidth) : Decode(path, decodeWidth));
         }
         catch (Exception e)
         {
@@ -133,13 +133,47 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         return bytes.Length >= MinPictureBytes ? bytes : null;
     }
 
+    static string Thumbs => Path.Combine(AppPaths.Covers, "thumbs");
+
+    /// <summary>
+    /// A cover at the size it is shown, from a small copy kept on disk. Covers are freed when they scroll away, and
+    /// decoding the full picture again each time they come back is slow; the small copy is quick to read.
+    /// </summary>
+    static BitmapImage DecodeSmall(string path, int width)
+    {
+        // Only JPEG: a PNG may have see-through parts, which a JPEG copy would paint black.
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".jpg" or ".jpeg")) return Decode(path, width);
+        // The file's date is in the name, so a changed picture gets a new copy.
+        var name = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes($"{path}|{File.GetLastWriteTimeUtc(path).Ticks}|{width}")))[..20];
+        var small = Path.Combine(Thumbs, name + ".jpg");
+        if (File.Exists(small))
+            try { return Decode(small, 0); }
+            catch (Exception e) when (e is IOException or NotSupportedException or FileFormatException) { /* a damaged copy: make it again */ }
+
+        var img = Decode(path, width);
+        try
+        {
+            Directory.CreateDirectory(Thumbs);
+            var temp = small + "." + Guid.NewGuid().ToString("N") + ".tmp"; // two covers of one game may be saved at once
+            using (var file = File.Create(temp))
+            {
+                var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+                encoder.Frames.Add(BitmapFrame.Create(img));
+                encoder.Save(file);
+            }
+            File.Move(temp, small, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Serilog.Log.Debug(e, "Could not save a small cover"); }
+        return img;
+    }
+
     public static BitmapImage Decode(string path, int width)
     {
         var img = new BitmapImage();
         img.BeginInit();
         img.CacheOption = BitmapCacheOption.OnLoad; // do not keep the file locked
         img.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-        img.DecodePixelWidth = width; // decode at display size
+        if (width > 0) img.DecodePixelWidth = width; // decode at display size; 0 keeps the picture's own
         img.UriSource = new Uri(path);
         img.EndInit();
         img.Freeze();
@@ -153,5 +187,6 @@ public sealed class CoverService(Func<SteamInstall> steam, Func<bool> downloadAl
         appIds.Clear();
         if (Directory.Exists(AppPaths.Covers))
             foreach (var f in Directory.GetFiles(AppPaths.Covers)) File.Delete(f);
+        if (Directory.Exists(Thumbs)) Directory.Delete(Thumbs, recursive: true);
     }
 }
