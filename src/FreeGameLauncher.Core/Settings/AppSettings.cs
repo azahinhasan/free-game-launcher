@@ -47,9 +47,10 @@ public sealed class AppSettings
     // General
     public bool StartWithWindows { get; set; }
     public bool StartMinimised { get; set; }
-    public CloseButtonAction CloseButton { get; set; } = CloseButtonAction.Exit;
-    /// <summary>The minimise button hides the window in the tray instead of the taskbar.</summary>
-    public bool MinimiseToTray { get; set; } = true;
+    /// <summary>The cross keeps the app running in the tray (the default), or exits it.</summary>
+    public CloseButtonAction CloseButton { get; set; } = CloseButtonAction.Tray;
+    /// <summary>The minimise button hides the window in the tray instead of the taskbar. Off by default: minimise minimises.</summary>
+    public bool MinimiseToTray { get; set; }
     public GameStartAction OnGameStart { get; set; } = GameStartAction.Minimise;
     public bool RestoreAfterGame { get; set; } = true;
     /// <summary>E.g. "Ctrl+Alt+G". Null is off.</summary>
