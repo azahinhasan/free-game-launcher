@@ -321,6 +321,27 @@ public sealed partial class MainViewModel : ObservableObject
         }
         finally { IsSyncing = false; }
         await RefreshAsync();
+        _ = MeasureSizesAsync();
+    }
+
+    bool measuring, measuredAll;
+
+    /// <summary>
+    /// After a sync, in the background: the size of games whose launcher tells none (all but Steam and Epic).
+    /// The first time since the app started every such game is measured again, later only games with no size yet.
+    /// </summary>
+    async Task MeasureSizesAsync()
+    {
+        if (measuring) return;
+        measuring = true;
+        try
+        {
+            var all = !measuredAll;
+            measuredAll = true;
+            if (await sync.MeasureSizesAsync(all) > 0) await RefreshAsync();
+        }
+        catch (Exception e) { Serilog.Log.Warning(e, "Could not measure game sizes"); }
+        finally { measuring = false; }
     }
 
     // ---- playing ----

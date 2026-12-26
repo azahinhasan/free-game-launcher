@@ -16,6 +16,8 @@ public static class LibraryCleanup
             .OrderByDescending(g => g.SizeBytes).Take(max).ToList();
     }
 
-    /// <summary>"12.3 GB", or "640 MB" under one GB.</summary>
-    public static string Size(long bytes) => bytes >= 1_073_741_824 ? $"{bytes / 1_073_741_824.0:0.#} GB" : $"{Math.Max(1, bytes / 1_048_576)} MB";
+    /// <summary>"1.25 TB", "12.3 GB", or "640 MB" under one GB.</summary>
+    public static string Size(long bytes) =>
+        bytes >= 1_099_511_627_776 ? $"{bytes / 1_099_511_627_776.0:0.##} TB"
+        : bytes >= 1_073_741_824 ? $"{bytes / 1_073_741_824.0:0.#} GB" : $"{Math.Max(1, bytes / 1_048_576)} MB";
 }

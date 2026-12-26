@@ -91,6 +91,47 @@ public sealed class SyncEngine(LibraryDb db, IRegistry registry, Func<AppSetting
         return (source.Id, result);
     }
 
+    /// <summary>
+    /// Only Steam and Epic tell how big a game is. For the rest the app adds up the game's folder, off the caller's thread.
+    /// <paramref name="all"/>: measure those games again (a patch changes the size); else only games with no size yet.
+    /// A folder is skipped when it cannot be one game's own: shared with another game, a drive, or a place like the Desktop.
+    /// Returns how many sizes changed.
+    /// </summary>
+    public async Task<int> MeasureSizesAsync(bool all, CancellationToken ct = default)
+    {
+        static string Norm(string dir) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)).ToLowerInvariant();
+        var games = (await db.GetGamesAsync(ct)).Where(g => g.Installed && !g.Removed)
+            .Select(g => (Game: g, Dir: g.InstallPath ?? (g.IsManual && g.ExePath is not null ? Path.GetDirectoryName(g.ExePath) : null)))
+            .Where(x => x.Dir is { Length: > 3 }).Select(x => (x.Game, Dir: Norm(x.Dir!))).ToList();
+        var notOneGame = games.GroupBy(x => x.Dir).Where(g => g.Count() > 1).Select(g => g.Key)
+            .Concat(settings().ScanFolders.Select(Norm))
+            .Concat(new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.MyDocuments,
+                    Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.Windows }
+                .Select(Environment.GetFolderPath).Where(p => p.Length > 0).Select(Norm))
+            .Append(Norm(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")))
+            .ToHashSet();
+        var changed = 0;
+        foreach (var (g, dir) in games)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (notOneGame.Contains(dir) || !(g.SizeBytes is null || all && g.Source is not (SourceIds.Steam or SourceIds.Epic))) continue;
+            if (await Task.Run(() => FolderSize(dir), ct) is > 0 and var size && size != g.SizeBytes) { await db.SetSizeAsync(g.Id, size); changed++; }
+        }
+        return changed;
+    }
+
+    /// <summary>The bytes of every file under the folder; files that cannot be read are left out. Null when the folder is not there.</summary>
+    public static long? FolderSize(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return null;
+            return new DirectoryInfo(dir).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint })
+                .Sum(f => f.Length);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>Accounts of other launchers that the app can switch to (Epic, Battle.net).</summary>
     public async Task SyncLauncherAccountsAsync()
     {

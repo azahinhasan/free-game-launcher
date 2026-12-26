@@ -446,6 +446,9 @@ public sealed class LibraryDb
 
     public Task ClearPlaytimeAsync() => Task.Run(() => Exec("DELETE FROM sessions"));
 
+    /// <summary>The size the app measured for a game whose launcher tells none.</summary>
+    public Task SetSizeAsync(long gameId, long bytes) => Task.Run(() => Exec("UPDATE games SET size = $z WHERE id = $id", ("$z", bytes), ("$id", gameId)));
+
     /// <summary>
     /// Forgets the games a launcher or folder found that are no longer installed, with their edits, tags and playtime
     /// (they come back as new games if installed again). Games added by hand stay: their file may only have moved.
@@ -552,14 +555,15 @@ public sealed class LibraryDb
                     continue;
                 }
                 var changed = r.GetString(1) != g.Title || Str(r, 2) != g.InstallPath || Str(r, 3) != g.ExePath || r.GetString(4) != g.LaunchTarget
-                    || (r.IsDBNull(5) ? null : (long?)r.GetInt64(5)) != g.SizeBytes || !r.GetBoolean(6) || Str(r, 7) != g.DetectedAccount;
+                    // A launcher that tells no size (null) must not wipe the size the app measured itself.
+                    || g.SizeBytes is { } told && (r.IsDBNull(5) ? null : (long?)r.GetInt64(5)) != told || !r.GetBoolean(6) || Str(r, 7) != g.DetectedAccount;
                 var gameId = r.GetInt64(0);
                 r.Close();
                 WritePlaytime(gameId);
                 // last_seen only moves on real changes, so a second identical sync writes nothing.
                 if (!changed) continue;
                 Exec(c, tx, """
-                    UPDATE games SET scanned_title = $t, install_path = $p, exe_path = $e, launch_target = $l, size = $z,
+                    UPDATE games SET scanned_title = $t, install_path = $p, exe_path = $e, launch_target = $l, size = COALESCE($z, size),
                         installed = 1, detected_account_id = $a, last_seen = $now WHERE id = $gid
                     """, ("$t", g.Title), ("$p", g.InstallPath), ("$e", g.ExePath), ("$l", g.LaunchTarget), ("$z", g.SizeBytes),
                     ("$a", g.DetectedAccount), ("$now", nowIso), ("$gid", gameId));

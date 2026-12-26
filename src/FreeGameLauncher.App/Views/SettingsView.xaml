@@ -122,6 +122,7 @@
                     Visibility="{Binding Current.Page, Converter={x:Static vm:Converters.NotNull}}">
       <ContentControl.Resources>
         <DataTemplate DataType="{x:Type vm:AccountsViewModel}"><v:AccountsView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:StorageViewModel}"><v:StorageView /></DataTemplate>
       </ContentControl.Resources>
     </ContentControl>
     <Border Grid.Column="2" Style="{StaticResource Card}" Padding="28,20,28,8" Visibility="{Binding Current.Page, Converter={x:Static vm:Converters.IsNull}}">

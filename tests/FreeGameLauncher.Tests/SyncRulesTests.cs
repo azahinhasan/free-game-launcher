@@ -186,4 +186,31 @@ public class SyncRulesTests : IDisposable
         var again = LibraryDb.Open(db.FilePath);
         Assert.Single(await again.GetGamesAsync());
     }
+
+    [Fact]
+    public async Task ASizeTheLauncherDoesNotTell_IsMeasuredFromTheGamesFolder_AndKept()
+    {
+        dir.Write("games/A/data/big.bin", new string('x', 5000));
+        dir.Write("games/A/a.exe", "12345");
+        dir.Write("shared/one.exe", "1");
+        dir.Write("shared/two.exe", "22");
+        ScannedGame U(string id, params string[] folder) => new(SourceIds.Ubisoft, id, "Game " + id, dir.Combine(folder), null, $"uplay://launch/{id}/0", null);
+        var scan = Done(U("1", "games", "A"), U("2", "shared"), U("3", "shared"));
+        await db.ApplyScansAsync([(SourceIds.Ubisoft, scan)], T0);
+        var engine = new FreeGameLauncher.Core.Sync.SyncEngine(db, new FakeRegistry(), () => new FreeGameLauncher.Core.Settings.AppSettings());
+
+        Assert.Equal(1, await engine.MeasureSizesAsync(all: false));
+        Assert.Equal(5005, (await One("1")).SizeBytes);
+        Assert.Null((await One("2")).SizeBytes); // two games in one folder: it is not the size of either
+
+        // The next sync again tells no size: the measured one stays, and nothing counts as changed.
+        Assert.Equal(0, (await db.ApplyScansAsync([(SourceIds.Ubisoft, scan)], T0.AddDays(1))).Updated);
+        Assert.Equal(5005, (await One("1")).SizeBytes);
+
+        // A patch made the game bigger: measuring again (once per app start) sees it.
+        dir.Write("games/A/patch.bin", new string('y', 100));
+        Assert.Equal(0, await engine.MeasureSizesAsync(all: false));
+        Assert.Equal(1, await engine.MeasureSizesAsync(all: true));
+        Assert.Equal(5105, (await One("1")).SizeBytes);
+    }
 }

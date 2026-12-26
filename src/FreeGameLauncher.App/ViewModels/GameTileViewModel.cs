@@ -47,7 +47,7 @@ public sealed partial class GameTileViewModel(Game game, CoverService covers, in
     };
 
     /// <summary>Line above the large title on Home.</summary>
-    public string MetaLine => string.Join(" · ", new[] { SourceName, IsSteam ? AccountName : null, PlaytimeShort }.Where(s => !string.IsNullOrEmpty(s)));
+    public string MetaLine => string.Join(" · ", new[] { SourceName, IsSteam ? AccountName : null, PlaytimeShort, SizeText }.Where(s => !string.IsNullOrEmpty(s)));
 
     /// <summary>Line under the large title on Home.</summary>
     public string StatusLine => ctx.Launch switch
@@ -72,7 +72,8 @@ public sealed partial class GameTileViewModel(Game game, CoverService covers, in
 
     public string PlaytimeShort => Game.Playtime == TimeSpan.Zero ? "Never played" : $"{Hours(Game.Playtime)} played";
     public string LastPlayedText => Game.LastPlayed is { } t ? $"Last: {Ago(t)}" : "";
-    public string SizeText => Game.SizeBytes is > 0 and var s ? $"{s / 1_073_741_824.0:0.#} GB" : "";
+    /// <summary>How much disk the game takes, when known: from Steam or Epic, else measured from its folder.</summary>
+    public string SizeText => Game.SizeBytes is > 0 and var s ? LibraryCleanup.Size(s) : "";
 
     /// <summary>What a screen reader says for the cover.</summary>
     public string AutomationName => string.Join(", ", new[] { Title, SourceName, IsSteam ? AccountName : null, WillSwitch ? "switches account" : null, StatusBadge }.Where(s => s is not null));

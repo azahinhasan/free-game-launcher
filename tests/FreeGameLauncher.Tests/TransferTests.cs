@@ -100,6 +100,28 @@ public class TransferTests : IDisposable
     }
 
     [Fact]
+    public void StorageReport_AddsUpByLauncherDriveAndFolder()
+    {
+        const long gb = 1_073_741_824;
+        static Game G(string source, string? folder, long? size, bool installed = true, string? exe = null) =>
+            new() { Source = source, InstallPath = folder, ExePath = exe, SizeBytes = size, Installed = installed };
+        Game[] games =
+        [
+            G(SourceIds.Steam, @"G:\SteamLibrary\steamapps\common\One", 50 * gb),
+            G(SourceIds.Steam, @"G:\SteamLibrary\steamapps\common\Two", 30 * gb),
+            G(SourceIds.BattleNet, @"G:\BattleNet\Three\", 100 * gb),
+            G(SourceIds.Manual, null, 20 * gb, exe: @"h:\Other\Four\four.exe"),
+            G(SourceIds.Steam, @"G:\SteamLibrary\steamapps\common\Gone", 99 * gb, installed: false),
+            G(SourceIds.Ubisoft, @"C:\Ubi\NoSizeYet", null),
+        ];
+
+        Assert.Equal([new(SourceIds.BattleNet, 1, 100 * gb), new(SourceIds.Steam, 2, 80 * gb), new(SourceIds.Manual, 1, 20 * gb)], StorageReport.ByLauncher(games));
+        Assert.Equal([new(@"G:\", 3, 180 * gb), new(@"H:\", 1, 20 * gb)], StorageReport.ByDrive(games));
+        Assert.Equal([new(@"G:\BattleNet", 1, 100 * gb), new(@"G:\SteamLibrary\steamapps\common", 2, 80 * gb)], StorageReport.ByFolder(games, @"G:\"));
+        Assert.Equal("1.25 TB", LibraryCleanup.Size(1280 * gb));
+    }
+
+    [Fact]
     public async Task ForgetNotInstalled_KeepsInstalledManualAndRemovedGames()
     {
         var db = LibraryDb.Open(dir.Combine("lib.db"));

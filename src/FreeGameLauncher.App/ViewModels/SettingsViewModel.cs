@@ -33,6 +33,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         removed = new ListRow("removedGames", "Removed games", "Sync will not add these back", "Nothing removed");
         sources = new ListRow("sources", "Launchers on this PC", "On by default when found. Turning one off hides its games and keeps your changes.", "No launchers");
         Accounts = new AccountsViewModel(shell);
+        Storage = new StorageViewModel(shell);
         updates = new ButtonRow("updates", "Updates", UpdateHelp(), new("Check for updates", Run: () => _ = CheckUpdatesAsync()));
         Sections = Build();
         shell.SettingsChanged += () => { foreach (var r in Sections.SelectMany(s => s.Rows)) r.Refresh(); };
@@ -42,6 +43,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<SettingsSection> Sections { get; }
     /// <summary>The Accounts section has its own page of launcher cards instead of rows.</summary>
     public AccountsViewModel Accounts { get; }
+    /// <summary>The Storage section: its own page of bars and lists.</summary>
+    public StorageViewModel Storage { get; }
     [ObservableProperty] public partial SettingsSection? Current { get; set; }
 
     partial void OnCurrentChanged(SettingsSection? value)
@@ -121,13 +124,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             folders,
             duplicates,
             removed,
-            new ButtonRow("freeSpace", "Free up disk space", $"Big installed games you have not played for {LibraryCleanup.UnplayedMonths} months, with Uninstall",
-                new("Show\u2026", Run: () => _ = FreeSpaceAsync())),
             new ButtonRow("forgetNotInstalled", "Forget games that are not installed", "Takes them out of the library with their playtime and changes. A backup is made first",
                 new("Forget\u2026", Kind: ButtonKind.Danger, Run: () => _ = ForgetNotInstalledAsync())),
             new ButtonRow("clearLibrary", "Clear and scan again", "Takes out every game found by a launcher or game folder, then finds them all again. Games you added yourself stay",
                 new("Clear and scan…", Kind: ButtonKind.Danger, Run: () => _ = ClearAndScanAsync())),
         ]),
+        new("storage", "Storage", [], Storage),
         new("sources", "Launchers", [sources]),
         new("accounts", "Accounts", [], Accounts),
         new("launching", "Launching",
@@ -286,6 +288,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             case "accounts":
                 await Accounts.ReloadAsync();
                 break;
+            case "storage":
+                await Storage.ReloadAsync();
+                break;
         }
     }
 
@@ -336,27 +341,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         await shell.Db.ClearScannedGamesAsync();
         await shell.SyncAsync(null, announce: true);
         await ReloadListsAsync();
-    }
-
-    /// <summary>The biggest games not played for months, each with Uninstall (the game's own launcher removes the files).</summary>
-    async Task FreeSpaceAsync()
-    {
-        var games = LibraryCleanup.BigAndUnplayed(shell.Listed.Select(t => t.Game), DateTime.UtcNow);
-        if (games.Count == 0)
-        {
-            await shell.InfoAsync("Nothing to free up", $"No installed game of a known size has gone unplayed for {LibraryCleanup.UnplayedMonths} months.");
-            return;
-        }
-        var pick = await shell.AskAsync(new DialogViewModel
-        {
-            Title = "Free up disk space",
-            Text = $"Installed games not played for {LibraryCleanup.UnplayedMonths} months or more, biggest first. Together they take {LibraryCleanup.Size(games.Sum(g => g.SizeBytes ?? 0))}.",
-            Choices = games.Select(g => new DialogChoice(g.Title,
-                $"{LibraryCleanup.Size(g.SizeBytes ?? 0)} \u00B7 {SourceIds.DisplayName(g.Source)} \u00B7 {(g.LastPlayed is { } t ? "last played " + GameTileViewModel.Ago(t) : "never played")}",
-                new DialogButton("Uninstall\u2026", g.Id))).ToList(),
-            Buttons = [new("Close")],
-        });
-        if (pick is long id && shell.Tile(id) is { } tile) await shell.UninstallAsync(tile.Game);
     }
 
     async Task ForgetNotInstalledAsync()
