@@ -94,7 +94,7 @@ public partial class App : Application
             hotkey.Attach(new System.Windows.Interop.WindowInteropHelper(window).Handle);
             ApplyHotkey();
         };
-        tray = new TrayIcon(ShowWindow, TrayItems, () => _ = Vm.SyncNowAsync(), ExitApp);
+        tray = new TrayIcon(ShowWindow, TrayItems, () => _ = Vm.SyncNowAsync(), ExitApp, () => Settings.Current.TrayIcon);
         // A question while the window is in the tray or minimised (a game started from quick launch, the tray or a desktop
         // shortcut asks which account to use) would wait unseen: show the window.
         Vm.PropertyChanged += (_, a) =>
@@ -158,6 +158,7 @@ public partial class App : Application
         }
         catch (Exception e) { Log.Warning(e, "Could not update start with Windows"); }
         ApplyHotkey();
+        tray?.UpdateIcon();
 
         if (s.WatchInstalls) watcher?.Start(Services.GetRequiredService<SyncEngine>().Steam, s.SourcePath(SourceIds.Epic), s.ScanFolders);
         else watcher?.Stop();

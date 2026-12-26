@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using FreeGameLauncher.Core.Settings;
 
 namespace FreeGameLauncher.App.Services;
 
@@ -11,8 +12,13 @@ public sealed class TrayIcon : IDisposable
 {
     readonly NotifyIcon icon;
 
-    public TrayIcon(Action open, Func<TrayItems> items, Action sync, Action exit)
+    readonly Func<TrayIconChoice> choice;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
+
+    public TrayIcon(Action open, Func<TrayItems> items, Action sync, Action exit, Func<TrayIconChoice> choice)
     {
+        this.choice = choice;
         var menu = new ContextMenuStrip();
         menu.Opening += (_, _) =>
         {
@@ -45,14 +51,58 @@ public sealed class TrayIcon : IDisposable
         ThemeService.WindowsThemeChanged += UpdateIcon;
     }
 
-    /// <summary>Light ink on a dark taskbar, dark ink on a light one.</summary>
-    void UpdateIcon()
+    static Icon? Load(string file) =>
+        System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/Assets/{file}")) is { } res ? new Icon(res.Stream, SystemInformation.SmallIconSize) : null;
+
+    /// <summary>
+    /// The icon chosen in Settings. Automatic: light ink on a dark taskbar, dark ink on a light one. The colours are the
+    /// white icon painted in that colour, so there is one shape and no picture file per colour.
+    /// </summary>
+    public void UpdateIcon()
     {
-        var file = ThemeService.TaskbarIsLight ? "tray-light-taskbar.ico" : "tray-dark-taskbar.ico";
-        var res = System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/Assets/{file}"));
-        var old = icon.Icon;
-        icon.Icon = res is null ? SystemIcons.Application : new Icon(res.Stream, SystemInformation.SmallIconSize);
+        var chosen = choice();
+        var next = chosen switch
+        {
+            TrayIconChoice.App => Load("app.ico"),
+            TrayIconChoice.White => Load("tray-dark-taskbar.ico"),
+            TrayIconChoice.Dark => Load("tray-light-taskbar.ico"),
+            TrayIconChoice.Mint => Painted(Color.FromArgb(0x7F, 0xE0, 0xA8)),
+            TrayIconChoice.Amber => Painted(Color.FromArgb(0xFF, 0xC4, 0x6B)),
+            TrayIconChoice.Blue => Painted(Color.FromArgb(0x8F, 0xC7, 0xFF)),
+            _ => Load(ThemeService.TaskbarIsLight ? "tray-light-taskbar.ico" : "tray-dark-taskbar.ico"),
+        };
+        var (old, oldHandle) = (icon.Icon, painted);
+        painted = paintedNext;
+        paintedNext = IntPtr.Zero;
+        icon.Icon = next ?? SystemIcons.Application;
         old?.Dispose();
+        if (oldHandle != IntPtr.Zero) DestroyIcon(oldHandle); // an icon made from a bitmap is ours to free
+    }
+
+    IntPtr painted, paintedNext;
+
+    /// <summary>The white icon with every pixel in <paramref name="colour"/>; how see-through each pixel is stays.</summary>
+    Icon? Painted(Color colour)
+    {
+        try
+        {
+            using var white = Load("tray-dark-taskbar.ico");
+            if (white is null) return null;
+            // Drawn onto a see-through picture (Icon.ToBitmap cannot read every icon file).
+            using var bitmap = new Bitmap(white.Width, white.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bitmap)) g.DrawIcon(white, new Rectangle(0, 0, white.Width, white.Height));
+            for (var y = 0; y < bitmap.Height; y++)
+                for (var x = 0; x < bitmap.Width; x++)
+                    bitmap.SetPixel(x, y, Color.FromArgb(bitmap.GetPixel(x, y).A, colour));
+            paintedNext = bitmap.GetHicon();
+            return Icon.FromHandle(paintedNext);
+        }
+        // The colour is a nicety: without it the tray shows the automatic icon, never no icon.
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+        {
+            Serilog.Log.Warning(e, "Could not colour the tray icon");
+            return Load(ThemeService.TaskbarIsLight ? "tray-light-taskbar.ico" : "tray-dark-taskbar.ico");
+        }
     }
 
     Action? clicked;
@@ -69,5 +119,6 @@ public sealed class TrayIcon : IDisposable
         ThemeService.WindowsThemeChanged -= UpdateIcon;
         icon.Visible = false;
         icon.Dispose();
+        if (painted != IntPtr.Zero) DestroyIcon(painted);
     }
 }

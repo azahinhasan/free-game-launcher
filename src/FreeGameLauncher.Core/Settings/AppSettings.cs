@@ -12,6 +12,8 @@ public enum AskOrBlock { Ask, Block }
 public enum AskOrNever { Ask, Never }
 public enum CoverSize { Small, Medium, Large }
 public enum ThemeChoice { Dark, Light, System }
+/// <summary>The icon next to the clock. Auto: white on a dark taskbar, dark on a light one. App: the app's own coloured icon.</summary>
+public enum TrayIconChoice { Auto, App, White, Dark, Mint, Amber, Blue }
 public enum StartPage { Home, Library }
 public enum HomeHero { LastPlayed, RandomFavourite }
 public enum MotionChoice { System, On, Off }
@@ -53,6 +55,7 @@ public sealed class AppSettings
     public bool MinimiseToTray { get; set; }
     public GameStartAction OnGameStart { get; set; } = GameStartAction.Minimise;
     public bool RestoreAfterGame { get; set; } = true;
+    public TrayIconChoice TrayIcon { get; set; } = TrayIconChoice.Auto;
     /// <summary>E.g. "Ctrl+Alt+G". Null is off.</summary>
     public string? GlobalShortcut { get; set; }
 
